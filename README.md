@@ -16,6 +16,18 @@
 
 PHP 8.2+ with `openssl`, `mbstring`, `json`; `gd` optional (image previews). No `ext-imap` needed.
 
+## Development
+
+```sh
+composer install
+docker run -d --name amm-greenmail -p 3465:3465 -p 3993:3993 \
+  -e GREENMAIL_OPTS='-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=alice:secret@example.test,bob:secret@example.test -Dgreenmail.users.login=email' \
+  greenmail/standalone:2.1.3
+vendor/bin/phpunit
+```
+
+Until the web setup exists, configure an installation from the command line: `php bin/amm set-password`, `php bin/amm add-account`, `php bin/amm test <email>`.
+
 ## License
 
 MIT – made by [sidefyn](https://sidefyn.ch) in Bern.

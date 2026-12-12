@@ -1,0 +1,28 @@
+# any-mail-mcp-php (Apache / LiteSpeed). nginx: see docs/nginx.md
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Pass the Authorization header to PHP (needed on CGI/FastCGI hosts).
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Never serve code, dependencies, data or tooling directly.
+    RewriteRule ^(src|vendor|data|tests|docs|bin|scripts)(/|$) - [F,L]
+    RewriteRule (^|/)\. - [F,L]
+    RewriteRule \.(md|lock|json|xml|dist|sh)$ - [F,L]
+    RewriteRule ^\.well-known/ index.php [L]
+
+    # Everything else goes to the front controller.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+<IfModule !mod_rewrite.c>
+    # Without mod_rewrite use the ?r= form, e.g. https://host/index.php?r=/mcp
+    <FilesMatch "^(?!index\.php$).*\.php$">
+        Require all denied
+    </FilesMatch>
+</IfModule>

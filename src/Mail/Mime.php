@@ -1,0 +1,267 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp\Mail;
+
+use AnyMailMcp\UserError;
+use finfo;
+
+/**
+ * Builds RFC 5322 / MIME messages.
+ *
+ * Compose array: to, cc, bcc (string[]), subject, body (plain text), html (?string),
+ * in_reply_to, references (string[] of <message-ids>), attachments (list of
+ * [name, mime, data]), inline (list of [cid, name, mime, data] for multipart/related).
+ */
+final class Mime
+{
+    public const MAX_ATTACHMENTS = 20;
+    public const MAX_ATTACHMENT_BYTES = 15_000_000;
+
+    public static function build(string $fromEmail, string $fromName, array $c): string
+    {
+        $to = $c['to'] ?? [];
+        if ($to === []) {
+            throw new UserError('At least one recipient (to) is required');
+        }
+        $subject = (string) ($c['subject'] ?? '');
+        if (preg_match('/[\r\n]/', $subject)) {
+            throw new UserError('Subject must be a single line');
+        }
+        $html = $c['html'] ?? null;
+        $body = (string) ($c['body'] ?? '');
+        if ($body === '' && $html !== null) {
+            $body = self::htmlToText($html);
+        }
+        $domain = substr((string) strrchr($fromEmail, '@'), 1);
+        $headers = ['From: ' . self::mailbox($fromEmail, $fromName), 'To: ' . implode(', ', $to)];
+        if (!empty($c['cc'])) {
+            $headers[] = 'Cc: ' . implode(', ', $c['cc']);
+        }
+        if (!empty($c['in_reply_to'])) {
+            $headers[] = 'In-Reply-To: ' . $c['in_reply_to'];
+        }
+        if (!empty($c['references'])) {
+            $headers[] = 'References: ' . implode("\r\n ", $c['references']);
+        }
+        array_push($headers,
+            'Subject: ' . self::encodedWord($subject),
+            'Date: ' . date(DATE_RFC2822),
+            'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . $domain . '>',
+            'MIME-Version: 1.0',
+        );
+
+        $part = self::textPart('plain', $body);
+        if ($html !== null) {
+            if (!preg_match('~<html\b~i', $html)) {
+                $html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' . $html . '</body></html>';
+            }
+            $htmlPart = self::textPart('html', $html);
+            if (!empty($c['inline'])) {
+                $rel = self::boundary('rel');
+                $p = 'Content-Type: multipart/related; boundary="' . $rel . "\"\r\n\r\n--" . $rel . "\r\n" . $htmlPart;
+                foreach ($c['inline'] as $img) {
+                    $fn = self::safeFilename($img['name']);
+                    $p .= '--' . $rel . "\r\nContent-Type: " . $img['mime'] . '; name="' . $fn . "\"\r\n"
+                        . "Content-Transfer-Encoding: base64\r\nContent-ID: <" . $img['cid'] . ">\r\n"
+                        . 'Content-Disposition: inline; filename="' . $fn . "\"\r\n\r\n"
+                        . chunk_split(base64_encode($img['data']), 76, "\r\n");
+                }
+                $htmlPart = $p . '--' . $rel . "--\r\n";
+            }
+            $alt = self::boundary('alt');
+            $part = 'Content-Type: multipart/alternative; boundary="' . $alt . "\"\r\n\r\n--" . $alt . "\r\n"
+                . $part . '--' . $alt . "\r\n" . $htmlPart . '--' . $alt . "--\r\n";
+        }
+
+        $atts = $c['attachments'] ?? [];
+        if ($atts === []) {
+            return implode("\r\n", $headers) . "\r\n" . $part;
+        }
+        self::checkBudget($atts);
+        $b = self::boundary('mix');
+        $headers[] = 'Content-Type: multipart/mixed; boundary="' . $b . '"';
+        $out = implode("\r\n", $headers) . "\r\n\r\nThis is a multi-part message in MIME format.\r\n\r\n--" . $b . "\r\n" . $part;
+        foreach ($atts as $att) {
+            $out .= self::attachmentPart($att, $b);
+        }
+        return $out . '--' . $b . "--\r\n";
+    }
+
+    /** Copy for Sent/Drafts: same message plus the Bcc header (never sent on the wire). */
+    public static function withBcc(string $message, array $bcc): string
+    {
+        return $bcc === [] ? $message : 'Bcc: ' . implode(', ', $bcc) . "\r\n" . $message;
+    }
+
+    public static function textPart(string $subtype, string $text): string
+    {
+        return 'Content-Type: text/' . $subtype . "; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            . chunk_split(base64_encode($text), 76, "\r\n");
+    }
+
+    public static function attachmentPart(array $att, string $boundary): string
+    {
+        $n = $att['name'];
+        $ascii = preg_match('/^[\x20-\x7e]*$/', $n) === 1;
+        $disp = 'Content-Disposition: attachment; filename="' . self::encodedWord($n) . '"'
+            . ($ascii ? '' : "; filename*=UTF-8''" . rawurlencode($n));
+        return '--' . $boundary . "\r\nContent-Type: " . $att['mime'] . '; name="' . self::encodedWord($n) . "\"\r\n"
+            . $disp . "\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($att['data']), 76, "\r\n");
+    }
+
+    public static function checkBudget(array $atts): void
+    {
+        if (count($atts) > self::MAX_ATTACHMENTS) {
+            throw new UserError('Too many attachments (max ' . self::MAX_ATTACHMENTS . ')');
+        }
+        $total = array_sum(array_map(fn ($a) => strlen($a['data']), $atts));
+        if ($total > self::MAX_ATTACHMENT_BYTES) {
+            throw new UserError(sprintf('Attachments total %.1f MB; the limit is %d MB', $total / 1e6, self::MAX_ATTACHMENT_BYTES / 1e6));
+        }
+    }
+
+    // ------------------------------------------------------------ addresses and headers
+
+    public static function address(string $s): string
+    {
+        $s = trim($s);
+        if (preg_match('/^[^<>]*<([^<>]+)>\s*$/', $s, $m)) {
+            $s = trim($m[1]);
+        }
+        if (preg_match('/[\r\n]/', $s) || !filter_var($s, FILTER_VALIDATE_EMAIL)) {
+            throw new UserError('Invalid e-mail address: ' . $s);
+        }
+        return $s;
+    }
+
+    /** "a@x.ch, B <b@y.ch>" or a list → unique plain addresses. */
+    public static function addressList(mixed $v, string $field): array
+    {
+        if ($v === null || $v === '' || $v === []) {
+            return [];
+        }
+        if (is_string($v)) {
+            $v = preg_split('/[,;]/', $v);
+        }
+        if (!is_array($v)) {
+            throw new UserError($field . ' must be a comma-separated string');
+        }
+        $out = [];
+        foreach ($v as $x) {
+            if (is_string($x) && trim($x) !== '') {
+                $out[strtolower(self::address($x))] ??= self::address($x);
+            }
+        }
+        return array_values($out);
+    }
+
+    public static function mailbox(string $email, string $name): string
+    {
+        $name = trim(preg_replace('/[\r\n"]+/', ' ', $name) ?? '');
+        return $name === '' ? '<' . $email . '>' : self::encodedWord($name, true) . ' <' . $email . '>';
+    }
+
+    public static function encodedWord(string $s, bool $phrase = false): string
+    {
+        if (preg_match('/^[\x20-\x7e]*$/', $s)) {
+            return $phrase && preg_match('/[()<>@,;:\\\\".\[\]]/', $s) ? '"' . $s . '"' : $s;
+        }
+        return '=?UTF-8?B?' . base64_encode($s) . '?=';
+    }
+
+    public static function decodeHeader(?string $s): string
+    {
+        if ($s === null || $s === '') {
+            return '';
+        }
+        if (!str_contains($s, '=?')) {
+            return $s; // nothing encoded (ImapEngine already returns decoded UTF-8 for most fields)
+        }
+        if (function_exists('iconv_mime_decode')) {
+            $d = @iconv_mime_decode($s, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
+            if (is_string($d)) {
+                return $d;
+            }
+        }
+        return mb_decode_mimeheader($s);
+    }
+
+    /** @return string[] message-ids including angle brackets */
+    public static function messageIds(?string $value): array
+    {
+        preg_match_all('/<[^<>\s\x00-\x1f\x7f]+@[^<>\s\x00-\x1f\x7f]+>/', (string) $value, $m);
+        return array_values(array_unique($m[0]));
+    }
+
+    /** Unfolded header map (lower-case names, first occurrence) from a raw header block. */
+    public static function parseHeaders(string $raw): array
+    {
+        $h = [];
+        foreach (explode("\n", preg_replace('/\r?\n[ \t]+/', ' ', $raw) ?? '') as $line) {
+            if (preg_match('/^([^:\s]+):\s*(.*)$/', rtrim($line, "\r"), $m)) {
+                $h[strtolower($m[1])] ??= trim($m[2]);
+            }
+        }
+        return $h;
+    }
+
+    // ------------------------------------------------------------ files
+
+    public static function safeFilename(string $name): string
+    {
+        $name = basename(str_replace('\\', '/', $name));
+        $name = trim(preg_replace('/[\x00-\x1f\x7f"]+/u', '', $name) ?? '');
+        if ($name === '' || $name === '.' || $name === '..') {
+            throw new UserError('Invalid attachment filename');
+        }
+        return mb_substr($name, 0, 150);
+    }
+
+    public static function guessMime(string $name, string $data = ''): string
+    {
+        static $byExt = [
+            'pdf' => 'application/pdf', 'txt' => 'text/plain', 'csv' => 'text/csv', 'tsv' => 'text/tab-separated-values',
+            'md' => 'text/markdown', 'html' => 'text/html', 'htm' => 'text/html', 'json' => 'application/json',
+            'xml' => 'application/xml', 'ics' => 'text/calendar', 'vcf' => 'text/vcard', 'eml' => 'message/rfc822',
+            'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp',
+            'svg' => 'image/svg+xml', 'heic' => 'image/heic', 'zip' => 'application/zip',
+            'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            'doc' => 'application/msword', 'xls' => 'application/vnd.ms-excel', 'ppt' => 'application/vnd.ms-powerpoint',
+            'odt' => 'application/vnd.oasis.opendocument.text', 'ods' => 'application/vnd.oasis.opendocument.spreadsheet',
+            'mp3' => 'audio/mpeg', 'mp4' => 'video/mp4',
+        ];
+        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (isset($byExt[$ext])) {
+            return $byExt[$ext];
+        }
+        if ($data !== '' && class_exists(finfo::class)) {
+            $m = (new finfo(FILEINFO_MIME_TYPE))->buffer($data);
+            if (is_string($m) && preg_match('~^[a-z0-9.+-]+/[a-z0-9.+-]+$~i', $m)) {
+                return $m;
+            }
+        }
+        return 'application/octet-stream';
+    }
+
+    // ------------------------------------------------------------ text
+
+    public static function htmlToText(string $html): string
+    {
+        $t = preg_replace(
+            ['~<(script|style|head)\b.*?</\1>~is', '~<br\s*/?>~i', '~</(p|div|h[1-6]|tr|table|blockquote)>~i', '~</li>~i', '~<li\b[^>]*>~i'],
+            ['', "\n", "\n\n", "\n", '- '],
+            $html,
+        ) ?? $html;
+        $t = html_entity_decode(strip_tags($t), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $t = preg_replace('/[ \t]+\n/', "\n", $t) ?? $t;
+        return trim(preg_replace("/\n{3,}/", "\n\n", $t) ?? $t);
+    }
+
+    public static function boundary(string $kind): string
+    {
+        return '=_' . $kind . '_' . bin2hex(random_bytes(12));
+    }
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php" colors="true" cacheDirectory=".phpunit.cache"
+         failOnWarning="true" failOnRisky="true">
+    <testsuites>
+        <testsuite name="unit"><directory>tests/Unit</directory></testsuite>
+        <!-- Needs a GreenMail server: docker run -d -p 3025:3025 -p 3143:3143 -p 3465:3465 -p 3993:3993
+             -e GREENMAIL_OPTS='-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=alice:secret@example.test,bob:secret@example.test -Dgreenmail.users.login=email'
+             greenmail/standalone:2.1.3 -->
+        <testsuite name="integration"><directory>tests/Integration</directory></testsuite>
+    </testsuites>
+    <source><include><directory>src</directory></include></source>
+</phpunit>

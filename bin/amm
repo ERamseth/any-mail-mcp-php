@@ -1,0 +1,143 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+// Command line administration (alternative to the web setup). Run from the app folder:
+//   php bin/amm set-password
+//   php bin/amm add-account             interactive; passwords are read hidden and stored encrypted
+//   php bin/amm accounts
+//   php bin/amm test <email>            IMAP + SMTP connection test
+//   php bin/amm remove-account <email>
+//   php bin/amm create-token <name>     static bearer token for clients without OAuth
+//   php bin/amm set <key> <json>        e.g. set public_url '"https://mail.example.com"'
+
+use AnyMailMcp\Account;
+use AnyMailMcp\Config;
+use AnyMailMcp\Crypto;
+use AnyMailMcp\Mail\Imap;
+use AnyMailMcp\Mail\Smtp;
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$cfg = Config::load(dirname(__DIR__));
+$cfg->ensureDataDir();
+$crypto = new Crypto($cfg->dataDir);
+$cmd = $argv[1] ?? 'help';
+
+$ask = function (string $q, ?string $default = null): string {
+    $v = readline($q . ($default !== null && $default !== '' ? " [$default]" : '') . ': ');
+    $v = trim((string) $v);
+    return $v === '' ? (string) $default : $v;
+};
+$secret = function (string $q): string {
+    echo $q . ': ';
+    $tty = stream_isatty(STDIN);
+    if ($tty) {
+        shell_exec('stty -echo');
+    }
+    $v = rtrim((string) fgets(STDIN), "\r\n");
+    if ($tty) {
+        shell_exec('stty echo');
+    }
+    echo "\n";
+    return $v;
+};
+$yes = fn (string $q, bool $default = false) => in_array(strtolower($ask($q . ' (y/n)', $default ? 'y' : 'n')), ['y', 'yes', 'j', 'ja'], true);
+
+switch ($cmd) {
+    case 'set-password':
+        $pw = $secret('New admin password (min. 12 characters)');
+        if (mb_strlen($pw) < 12) {
+            fwrite(STDERR, "Too short.\n");
+            exit(1);
+        }
+        if ($pw !== $secret('Repeat')) {
+            fwrite(STDERR, "Passwords differ.\n");
+            exit(1);
+        }
+        $cfg->set('admin_password_hash', password_hash($pw, PASSWORD_DEFAULT));
+        $cfg->save();
+        echo "Admin password saved.\n";
+        break;
+
+    case 'add-account':
+        $email = strtolower($ask('E-mail address'));
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            fwrite(STDERR, "Invalid address.\n");
+            exit(1);
+        }
+        $domain = substr($email, strpos($email, '@') + 1);
+        $acc = ['name' => $ask('Display name'), 'language' => $ask('Language for generated texts (en/de)', 'en')];
+        foreach (['imap' => [993, 'ssl'], 'smtp' => [465, 'ssl']] as $k => [$port, $enc]) {
+            echo strtoupper($k) . ":\n";
+            $acc[$k] = [
+                'host' => $ask('  Host', $k . '.' . $domain),
+                'encryption' => $ask('  Encryption (ssl/starttls/none)', $enc),
+            ];
+            $acc[$k]['port'] = (int) $ask('  Port', (string) ($acc[$k]['encryption'] === 'starttls' ? ($k === 'imap' ? 143 : 587) : $port));
+            $acc[$k]['username'] = $ask('  Username', $email);
+            $acc[$k]['password'] = $crypto->encrypt($secret('  Password'));
+            $acc[$k]['validate_cert'] = !$yes('  Skip TLS certificate check (only for self-signed test servers)?');
+        }
+        $acc['permissions'] = [];
+        foreach (Account::PERMISSIONS as $p) {
+            $acc['permissions'][$p] = $yes('Allow ' . $p . '?', false);
+        }
+        $accounts = $cfg->get('accounts', []);
+        $accounts[$email] = $acc;
+        $cfg->set('accounts', $accounts);
+        $cfg->save();
+        echo "Saved $email. Test it with: php bin/amm test $email\n";
+        break;
+
+    case 'accounts':
+        foreach ($cfg->accounts() as $a) {
+            $perm = implode(',', array_keys(array_filter($a['permissions']))) ?: 'read-only';
+            printf("%-35s imap %s:%d  smtp %s:%d  [%s]\n", $a['email'], $a['imap']['host'], $a['imap']['port'], $a['smtp']['host'], $a['smtp']['port'], $perm);
+        }
+        break;
+
+    case 'test':
+        $a = Account::withSecrets($cfg->account($argv[2] ?? ''), $crypto);
+        try {
+            $im = new Imap($a);
+            $n = count($im->folders());
+            echo "IMAP ok: $n folders; sent=" . ($im->specialFolder('sent') ?? '?') . ' drafts=' . ($im->specialFolder('drafts') ?? '?')
+                . ' trash=' . ($im->specialFolder('trash') ?? '?') . "\n";
+            echo 'IMAP capabilities: ' . implode(' ', $im->capabilities()) . "\n";
+        } catch (Throwable $e) {
+            echo 'IMAP failed: ' . $e->getMessage() . "\n";
+        }
+        $r = Smtp::test($a['smtp'], $a['email']);
+        echo $r['ok'] ? "SMTP ok\n" : 'SMTP failed: ' . $r['error'] . "\n";
+        break;
+
+    case 'remove-account':
+        $accounts = $cfg->get('accounts', []);
+        unset($accounts[strtolower($argv[2] ?? '')]);
+        $cfg->set('accounts', $accounts);
+        $cfg->save();
+        echo "Removed.\n";
+        break;
+
+    case 'create-token':
+        $token = 'amm_' . bin2hex(random_bytes(24));
+        $tokens = $cfg->get('api_tokens', []);
+        $tokens[hash('sha256', $token)] = ['name' => $argv[2] ?? 'token', 'created' => time()];
+        $cfg->set('api_tokens', $tokens);
+        $cfg->save();
+        echo "Token (shown once): $token\nUse it as header  Authorization: Bearer <token>\n";
+        break;
+
+    case 'set':
+        $cfg->set($argv[2] ?? '', json_decode($argv[3] ?? 'null', true));
+        $cfg->save();
+        echo "Saved.\n";
+        break;
+
+    default:
+        echo "Commands: set-password, add-account, accounts, test <email>, remove-account <email>, create-token <name>, set <key> <json>\n";
+}

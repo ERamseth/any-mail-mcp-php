@@ -1,0 +1,150 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp;
+
+use RuntimeException;
+
+/**
+ * Installation configuration, stored as data/config.php (a PHP file that returns an array,
+ * so it prints nothing even if a misconfigured web server executes it).
+ *
+ * Shape:
+ *   admin_password_hash  string|null   set by the setup wizard
+ *   public_url           string|null   override for the base URL (default: detected per request)
+ *   trust_proxy          bool          honour X-Forwarded-Proto / -Host from a reverse proxy
+ *   oauth_redirect_hosts string[]      hosts that OAuth clients may redirect to
+ *   api_tokens           array         [sha256(token) => ['name' => ..., 'created' => ts]]
+ *   accounts             array         [email => account], see Account::normalize()
+ */
+final class Config
+{
+    public const DEFAULT_REDIRECT_HOSTS = ['claude.ai', 'claude.com', 'chatgpt.com', 'localhost', '127.0.0.1'];
+
+    private function __construct(
+        public readonly string $appDir,
+        public readonly string $dataDir,
+        private array $data,
+    ) {
+    }
+
+    public static function load(string $appDir): self
+    {
+        $dataDir = self::locateDataDir($appDir);
+        $file = $dataDir . '/config.php';
+        $data = [];
+        if (is_file($file)) {
+            $loaded = (static fn (string $f) => require $f)($file);
+            if (!is_array($loaded)) {
+                throw new RuntimeException('data/config.php does not return an array');
+            }
+            $data = $loaded;
+        }
+        return new self($appDir, $dataDir, $data);
+    }
+
+    /**
+     * Data lives outside the web root when possible: ANY_MAIL_MCP_DATA env var, then a sibling
+     * folder "<app>-data" next to the app folder, then "data/" inside the app (protected by .htaccess
+     * and by PHP guards in every file written there).
+     */
+    public static function locateDataDir(string $appDir): string
+    {
+        $env = getenv('ANY_MAIL_MCP_DATA');
+        if (is_string($env) && $env !== '') {
+            return rtrim($env, '/');
+        }
+        $sibling = dirname($appDir) . '/' . basename($appDir) . '-data';
+        if (is_dir($sibling)) {
+            return $sibling;
+        }
+        return $appDir . '/data';
+    }
+
+    public function ensureDataDir(): void
+    {
+        if (!is_dir($this->dataDir) && !@mkdir($this->dataDir, 0700, true) && !is_dir($this->dataDir)) {
+            throw new RuntimeException('Cannot create data directory ' . $this->dataDir);
+        }
+        $ht = $this->dataDir . '/.htaccess';
+        if (!is_file($ht)) {
+            @file_put_contents($ht, "Require all denied\nDeny from all\n");
+        }
+        $idx = $this->dataDir . '/index.html';
+        if (!is_file($idx)) {
+            @file_put_contents($idx, '');
+        }
+    }
+
+    public function get(string $key, mixed $default = null): mixed
+    {
+        return $this->data[$key] ?? $default;
+    }
+
+    public function set(string $key, mixed $value): void
+    {
+        $this->data[$key] = $value;
+    }
+
+    public function all(): array
+    {
+        return $this->data;
+    }
+
+    public function isInstalled(): bool
+    {
+        return is_string($this->data['admin_password_hash'] ?? null) && $this->data['admin_password_hash'] !== '';
+    }
+
+    /** @return array<string, array> accounts keyed by lower-case e-mail */
+    public function accounts(): array
+    {
+        $out = [];
+        foreach ((array) ($this->data['accounts'] ?? []) as $key => $acc) {
+            if (is_array($acc)) {
+                $out[strtolower((string) $key)] = Account::normalize($acc + ['email' => (string) $key]);
+            }
+        }
+        return $out;
+    }
+
+    public function account(string $email): array
+    {
+        $acc = $this->accounts()[strtolower(trim($email))] ?? null;
+        if ($acc === null) {
+            throw new UserError('Unknown account "' . $email . '". Use list_accounts to see the configured accounts.');
+        }
+        return $acc;
+    }
+
+    public function redirectHosts(): array
+    {
+        $hosts = $this->data['oauth_redirect_hosts'] ?? self::DEFAULT_REDIRECT_HOSTS;
+        return array_values(array_filter(array_map('strtolower', (array) $hosts), 'is_string'));
+    }
+
+    public function save(): void
+    {
+        $this->ensureDataDir();
+        $php = "<?php\n// any-mail-mcp-php configuration. Managed by setup/admin; edit with care.\nreturn "
+            . var_export($this->data, true) . ";\n";
+        self::atomicWrite($this->dataDir . '/config.php', $php);
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate($this->dataDir . '/config.php', true);
+        }
+    }
+
+    public static function atomicWrite(string $file, string $contents): void
+    {
+        $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (file_put_contents($tmp, $contents, LOCK_EX) !== strlen($contents)) {
+            @unlink($tmp);
+            throw new RuntimeException('Cannot write ' . basename($file));
+        }
+        @chmod($tmp, 0600);
+        if (!rename($tmp, $file)) {
+            @unlink($tmp);
+            throw new RuntimeException('Cannot replace ' . basename($file));
+        }
+    }
+}

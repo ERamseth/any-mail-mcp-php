@@ -1,0 +1,270 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp\Tests\Integration;
+
+use AnyMailMcp\Crypto;
+use AnyMailMcp\Mail\MailService;
+use AnyMailMcp\Mail\Signature;
+use AnyMailMcp\Tools;
+use AnyMailMcp\UserError;
+use PHPUnit\Framework\Attributes\Depends;
+use PHPUnit\Framework\TestCase;
+
+/** Runs the MCP tools end to end against GreenMail (alice@example.test, bob@example.test). */
+final class ToolsTest extends TestCase
+{
+    private const A = 'alice@example.test';
+    private const B = 'bob@example.test';
+
+    private static string $dataDir;
+    private static Tools $tools;
+
+    public static function setUpBeforeClass(): void
+    {
+        if (!TestEnv::available()) {
+            return;
+        }
+        TestEnv::resetMailbox('alice');
+        TestEnv::resetMailbox('bob');
+        self::$dataDir = TestEnv::dataDir();
+        self::$tools = self::toolsFor(TestEnv::install(self::$dataDir));
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (isset(self::$dataDir)) {
+            TestEnv::rmrf(self::$dataDir);
+        }
+    }
+
+    protected function setUp(): void
+    {
+        TestEnv::skipUnlessAvailable($this);
+    }
+
+    private static function toolsFor(\AnyMailMcp\Config $cfg): Tools
+    {
+        return new Tools(new MailService($cfg, new Crypto($cfg->dataDir), new Signature($cfg->dataDir . '/signature-assets', 'https://mail.example.test')));
+    }
+
+    private function call(string $tool, array $args = []): array
+    {
+        return self::$tools->call($tool, $args);
+    }
+
+    private function waitInbox(string $account, string $subject): int
+    {
+        for ($i = 0; $i < 40; $i++) {
+            $r = $this->call('list_messages', ['account' => $account, 'subject' => $subject]);
+            if ($r['total_matches'] > 0) {
+                return $r['messages'][0]['uid'];
+            }
+            usleep(150_000);
+        }
+        $this->fail("No message '$subject' in $account INBOX");
+    }
+
+    public function testAccountsAndFolderRoles(): void
+    {
+        $acc = $this->call('list_accounts')['accounts'];
+        $this->assertSame([self::A, self::B], array_column($acc, 'account'));
+        $folders = $this->call('list_folders', ['account' => self::A, 'with_counts' => true])['folders'];
+        $roles = array_column($folders, 'role', 'name');
+        $this->assertSame(['Drafts' => 'drafts', 'Sent' => 'sent', 'Trash' => 'trash'], $roles);
+        $this->assertSame(0, array_column($folders, 'messages', 'name')['INBOX']);
+    }
+
+    public function testSendReadAndAttachment(): array
+    {
+        $csv = "Name;Ort\nMüller;Bern\n";
+        $r = $this->call('send_message', ['account' => self::A, 'to' => 'Bob <' . self::B . '>', 'bcc' => 'alice@example.test',
+            'subject' => 'Offerte Grüsse', 'body' => "Hallo Bob\nanbei die Liste.", 'html' => '<p>Hallo <b>Bob</b></p>',
+            'attachments' => [['filename' => 'Übersicht März.csv', 'content_text' => $csv]]]);
+        $this->assertTrue($r['sent'], json_encode($r));
+        $this->assertTrue($r['saved_to_sent']);
+        $this->assertSame('Sent', $r['sent_folder']);
+
+        $uid = $this->waitInbox(self::B, 'Offerte Grüsse');
+        $m = $this->call('read_message', ['account' => self::B, 'uid' => $uid]);
+        $this->assertSame('Offerte Grüsse', $m['subject']);
+        $this->assertStringContainsString('Alice Test', $m['from']);
+        $this->assertStringContainsString('anbei die Liste', $m['text']);
+        $this->assertTrue($m['has_html']);
+        $this->assertArrayNotHasKey('html', $m);
+        $this->assertFalse($m['seen']);
+        $this->assertSame('Übersicht März.csv', $m['attachments'][0]['name']);
+
+        $att = $this->call('get_attachment', ['account' => self::B, 'uid' => $uid, 'section' => $m['attachments'][0]['section']]);
+        $this->assertSame('ok', $att['text_status']);
+        $this->assertSame($csv, $att['text']);
+
+        // Sent copy keeps the Bcc header; the delivered message does not.
+        $sent = $this->call('list_messages', ['account' => self::A, 'folder' => 'Sent']);
+        $this->assertSame(1, $sent['total_matches']);
+        $this->assertSame(0, substr_count(json_encode($m), 'Bcc'));
+        return ['uid' => $uid, 'message_id' => $m['message_id']];
+    }
+
+    #[Depends('testSendReadAndAttachment')]
+    public function testFlagsAndFilters(array $orig): void
+    {
+        $this->assertSame(1, $this->call('list_messages', ['account' => self::B, 'unseen' => true])['total_matches']);
+        $this->call('set_flags', ['account' => self::B, 'uids' => [$orig['uid']], 'seen' => true, 'flagged' => true]);
+        $this->assertSame(0, $this->call('list_messages', ['account' => self::B, 'unseen' => true])['total_matches']);
+        $f = $this->call('list_messages', ['account' => self::B, 'flagged' => true, 'since' => date('Y-m-d', time() - 86400)]);
+        $this->assertSame(1, $f['total_matches']);
+        $this->assertTrue($f['messages'][0]['flagged']);
+        // GreenMail matches FROM only against the full address (real servers match substrings).
+        $this->assertSame(1, $this->call('list_messages', ['account' => self::B, 'from' => self::A])['total_matches']);
+        $this->assertSame(1, $this->call('list_messages', ['account' => self::B, 'text' => 'Liste'])['total_matches']);
+    }
+
+    #[Depends('testSendReadAndAttachment')]
+    public function testReplyDraftSendDraftAndThread(array $orig): void
+    {
+        $d = $this->call('reply_message', ['account' => self::B, 'uid' => $orig['uid'], 'body' => 'Danke, passt.', 'quote_original' => true]);
+        $this->assertTrue($d['saved_as_draft']);
+        $this->assertSame('Re: Offerte Grüsse', $d['subject']);
+        $this->assertSame([self::A], $d['to']);
+        $this->assertIsInt($d['uid']);
+
+        $draft = $this->call('read_message', ['account' => self::B, 'folder' => 'Drafts', 'uid' => $d['uid']]);
+        $this->assertStringContainsString('--- Original message ---', $draft['text']);
+
+        // Edit the draft: replace it.
+        $c = $this->call('save_draft', ['account' => self::B, 'to' => self::A, 'subject' => 'Re: Offerte Grüsse',
+            'body' => 'Danke, passt. (korrigiert)', 'replace_uid' => $d['uid']]);
+        $this->assertTrue($c['replaced_draft_removed']);
+        $this->assertSame(1, $this->call('list_messages', ['account' => self::B, 'folder' => 'Drafts'])['total_matches']);
+
+        $s = $this->call('send_draft', ['account' => self::B, 'uid' => $c['uid']]);
+        $this->assertTrue($s['sent'], json_encode($s));
+        $this->assertTrue($s['draft_removed']);
+        $this->assertSame(0, $this->call('list_messages', ['account' => self::B, 'folder' => 'Drafts'])['total_matches']);
+
+        $uid = $this->waitInbox(self::A, 'Re: Offerte');
+        $this->assertStringContainsString('korrigiert', $this->call('read_message', ['account' => self::A, 'uid' => $uid])['text']);
+
+        // A real threaded reply (In-Reply-To) sent directly.
+        $r = $this->call('reply_message', ['account' => self::A, 'uid' => $uid, 'body' => 'Super!', 'send' => true]);
+        $this->assertTrue($r['sent']);
+        // alice's threaded reply links to bob's sent draft (In-Reply-To), found in bob's Sent folder.
+        $latest = $this->waitInbox(self::B, 'Re: Offerte');
+        $t = $this->call('get_thread', ['account' => self::B, 'uid' => $latest]);
+        $this->assertSame(2, $t['count'], json_encode($t));
+        $this->assertSame(['Sent', 'INBOX'], array_column($t['messages'], 'folder'));
+        $this->assertSame('Offerte Grüsse', $t['subject']);
+    }
+
+    #[Depends('testSendReadAndAttachment')]
+    public function testForwardKeepsAttachments(array $orig): void
+    {
+        $r = $this->call('forward_message', ['account' => self::B, 'uid' => $orig['uid'], 'to' => self::A, 'body' => 'FYI', 'send' => true]);
+        $this->assertTrue($r['sent'], json_encode($r));
+        $this->assertSame('Übersicht März.csv', $r['attachments'][0]['filename']);
+        $uid = $this->waitInbox(self::A, 'Fwd: Offerte');
+        $m = $this->call('read_message', ['account' => self::A, 'uid' => $uid]);
+        $this->assertSame('Übersicht März.csv', $m['attachments'][0]['name']);
+        $this->assertStringContainsString('FYI', $m['text']);
+    }
+
+    public function testFoldersMoveAndDelete(): void
+    {
+        $this->call('send_message', ['account' => self::B, 'to' => self::A, 'subject' => 'Ordner-Test', 'body' => 'x']);
+        $uid = $this->waitInbox(self::A, 'Ordner-Test');
+
+        $this->call('create_folder', ['account' => self::A, 'folder' => 'Kunden Müller']);
+        $names = array_column($this->call('list_folders', ['account' => self::A])['folders'], 'name');
+        $this->assertContains('Kunden Müller', $names);
+
+        $mv = $this->call('move_messages', ['account' => self::A, 'uid' => $uid, 'target_folder' => 'Kunden Müller']);
+        $this->assertSame(1, $mv['moved']);
+        $in = $this->call('list_messages', ['account' => self::A, 'folder' => 'Kunden Müller']);
+        $this->assertSame(1, $in['total_matches']);
+
+        try {
+            $this->call('delete_folder', ['account' => self::A, 'folder' => 'Kunden Müller']);
+            $this->fail('Deleting a non-empty folder must fail');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('not empty', $e->getMessage());
+        }
+        $this->call('rename_folder', ['account' => self::A, 'folder' => 'Kunden Müller', 'new_name' => 'Kunden Meier']);
+
+        $del = $this->call('delete_messages', ['account' => self::A, 'folder' => 'Kunden Meier', 'uid' => $in['messages'][0]['uid']]);
+        $this->assertSame(1, $del['moved_to_trash']);
+        $trash = $this->call('list_messages', ['account' => self::A, 'folder' => 'Trash', 'subject' => 'Ordner-Test']);
+        $this->assertSame(1, $trash['total_matches']);
+        $perm = $this->call('delete_messages', ['account' => self::A, 'folder' => 'Trash', 'uid' => $trash['messages'][0]['uid']]);
+        $this->assertSame(1, $perm['deleted_permanently']);
+        $this->assertSame(0, $this->call('list_messages', ['account' => self::A, 'folder' => 'Trash', 'subject' => 'Ordner-Test'])['total_matches']);
+
+        $this->call('delete_folder', ['account' => self::A, 'folder' => 'Kunden Meier']);
+        $this->assertNotContains('Kunden Meier', array_column($this->call('list_folders', ['account' => self::A])['folders'], 'name'));
+
+        $this->expectException(UserError::class);
+        $this->call('delete_folder', ['account' => self::A, 'folder' => 'Sent']);
+    }
+
+    public function testInviteAcceptLocalizedReply(): void
+    {
+        $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:test-" . bin2hex(random_bytes(4)) . "\r\n"
+            . "DTSTART:20261215T090000Z\r\nDTEND:20261215T100000Z\r\nSUMMARY:Projektstart\r\nORGANIZER:mailto:" . self::B . "\r\n"
+            . "ATTENDEE;CN=Alice;PARTSTAT=NEEDS-ACTION:mailto:" . self::A . "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        $this->call('send_message', ['account' => self::B, 'to' => self::A, 'subject' => 'Einladung Projektstart', 'body' => 'Bitte zusagen',
+            'attachments' => [['filename' => 'invite.ics', 'content_text' => $ics, 'mime_type' => 'text/calendar']]]);
+        $uid = $this->waitInbox(self::A, 'Einladung Projektstart');
+        $m = $this->call('read_message', ['account' => self::A, 'uid' => $uid]);
+        $this->assertSame('Projektstart', $m['invite']['summary']);
+
+        $r = $this->call('respond_invite', ['account' => self::A, 'uid' => $uid, 'response' => 'accept', 'send' => true]);
+        $this->assertTrue($r['sent'], json_encode($r));
+        $this->assertSame('ACCEPTED', $r['response']);
+        // alice's language is German.
+        $reply = $this->waitInbox(self::B, 'Zugesagt: Projektstart');
+        $rm = $this->call('read_message', ['account' => self::B, 'uid' => $reply]);
+        $this->assertSame('REPLY', $rm['invite']['method']);
+    }
+
+    public function testImageAttachmentIsDownscaled(): void
+    {
+        if (!function_exists('imagecreatetruecolor')) {
+            $this->markTestSkipped('ext-gd missing');
+        }
+        $img = imagecreatetruecolor(3000, 2000);
+        imagefilledrectangle($img, 0, 0, 1500, 2000, imagecolorallocate($img, 200, 30, 30));
+        ob_start();
+        imagejpeg($img, null, 95);
+        $jpeg = (string) ob_get_clean();
+        $this->call('send_message', ['account' => self::B, 'to' => self::A, 'subject' => 'Foto', 'body' => 'Bild',
+            'attachments' => [['filename' => 'foto.jpg', 'content_base64' => base64_encode($jpeg)]]]);
+        $uid = $this->waitInbox(self::A, 'Foto');
+        $m = $this->call('read_message', ['account' => self::A, 'uid' => $uid]);
+        $r = $this->call('get_attachment', ['account' => self::A, 'uid' => $uid, 'section' => $m['attachments'][0]['section']]);
+        $this->assertSame('image/jpeg', $r['image_mime']);
+        $this->assertSame(1568, $r['width']);
+        $this->assertSame(3000, $r['original_width']);
+    }
+
+    public function testPermissionsAndValidation(): void
+    {
+        $dir = TestEnv::dataDir();
+        try {
+            $readOnly = self::toolsFor(TestEnv::install($dir, []));
+            try {
+                $readOnly->call('send_message', ['account' => self::A, 'to' => self::B, 'subject' => 'x', 'body' => 'x']);
+                $this->fail('send must be denied');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('"send" permission', $e->getMessage());
+            }
+            // Drafts stay allowed without send permission.
+            $d = $readOnly->call('save_draft', ['account' => self::A, 'to' => self::B, 'subject' => 'nur Entwurf', 'body' => 'x']);
+            $this->assertTrue($d['saved_as_draft']);
+            $this->expectException(UserError::class);
+            $readOnly->call('list_messages', ['account' => self::A, 'bogus' => 1]);
+        } finally {
+            putenv('ANY_MAIL_MCP_DATA=' . self::$dataDir);
+            TestEnv::rmrf($dir);
+        }
+    }
+}

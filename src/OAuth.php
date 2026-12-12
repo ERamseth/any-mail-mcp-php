@@ -1,0 +1,465 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp;
+
+/**
+ * OAuth 2.1 authorization server for MCP clients (claude.ai, Claude Desktop/Code, ChatGPT):
+ * RFC 8414 metadata, RFC 9728 protected-resource metadata, RFC 7591 dynamic client
+ * registration, authorization code + PKCE (S256), rotating refresh tokens.
+ * The resource owner authenticates with the installation's admin password.
+ */
+final class OAuth
+{
+    public const SCOPE = 'mail';
+    private const ACCESS_TTL = 3600;
+    private const REFRESH_TTL = 90 * 86400;
+    private const CODE_TTL = 300;
+    private const FORM_TTL = 900;
+    private const CLIENT_IDLE_TTL = 180 * 86400;
+    private const MAX_CLIENTS = 200;
+    private const MAX_FAILS = 5;
+    private const FAIL_WINDOW = 900;
+
+    public function __construct(private readonly Config $cfg, private readonly FileStore $store)
+    {
+    }
+
+    public static function forConfig(Config $cfg): self
+    {
+        return new self($cfg, new FileStore($cfg->dataDir . '/oauth.php'));
+    }
+
+    // ---------------------------------------------------------------- metadata
+
+    public function authorizationServerMetadata(string $base): array
+    {
+        return [
+            'issuer' => $base,
+            'authorization_endpoint' => $base . '/oauth/authorize',
+            'token_endpoint' => $base . '/oauth/token',
+            'registration_endpoint' => $base . '/oauth/register',
+            'response_types_supported' => ['code'],
+            'grant_types_supported' => ['authorization_code', 'refresh_token'],
+            'code_challenge_methods_supported' => ['S256'],
+            'token_endpoint_auth_methods_supported' => ['none', 'client_secret_post', 'client_secret_basic'],
+            'scopes_supported' => [self::SCOPE],
+        ];
+    }
+
+    public function protectedResourceMetadata(string $base): array
+    {
+        return [
+            'resource' => $base,
+            'authorization_servers' => [$base],
+            'scopes_supported' => [self::SCOPE],
+            'bearer_methods_supported' => ['header'],
+            'resource_name' => 'any-mail-mcp-php',
+        ];
+    }
+
+    public function challengeHeader(string $base): string
+    {
+        return 'WWW-Authenticate: Bearer resource_metadata="' . $base . '/.well-known/oauth-protected-resource"';
+    }
+
+    // ---------------------------------------------------------------- token validation
+
+    /** Returns the client id for a valid access token (or "api:<name>" for a static API token), else null. */
+    public function authenticate(?string $token): ?string
+    {
+        if ($token === null || $token === '' || strlen($token) > 200) {
+            return null;
+        }
+        $hash = hash('sha256', $token);
+        $api = $this->cfg->get('api_tokens', []);
+        if (is_array($api) && isset($api[$hash])) {
+            return 'api:' . ($api[$hash]['name'] ?? 'token');
+        }
+        if (!preg_match('/^[a-f0-9]{64}$/D', $token)) {
+            return null;
+        }
+        return $this->store->transaction(function (array &$d) use ($hash): ?string {
+            $this->purge($d);
+            $t = $d['tokens'][$hash] ?? null;
+            if (($t['kind'] ?? '') !== 'access') {
+                return null;
+            }
+            if (isset($d['clients'][$t['client']])) {
+                $d['clients'][$t['client']]['last_used'] = time();
+            }
+            return $t['client'];
+        });
+    }
+
+    // ---------------------------------------------------------------- registration (RFC 7591)
+
+    public function register(string $base): never
+    {
+        if (Http::method() !== 'POST') {
+            $this->error('invalid_request', 'POST required', 405);
+        }
+        $in = json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true);
+        if (!is_array($in)) {
+            $this->error('invalid_client_metadata', 'JSON body required');
+        }
+        $uris = $in['redirect_uris'] ?? null;
+        if (!is_array($uris) || $uris === [] || count($uris) > 10) {
+            $this->error('invalid_redirect_uri', 'redirect_uris must list 1-10 URIs');
+        }
+        foreach ($uris as $u) {
+            if (!is_string($u) || !$this->redirectAllowed($u)) {
+                $this->error('invalid_redirect_uri', 'Redirect URI not allowed: ' . (is_string($u) ? $u : '?')
+                    . '. Allowed hosts: ' . implode(', ', $this->cfg->redirectHosts()));
+            }
+        }
+        $method = $in['token_endpoint_auth_method'] ?? 'none';
+        if (!in_array($method, ['none', 'client_secret_post', 'client_secret_basic'], true)) {
+            $method = 'none';
+        }
+        $name = trim(preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string) ($in['client_name'] ?? '')) ?? '');
+        $name = mb_substr($name !== '' ? $name : parse_url($uris[0], PHP_URL_HOST), 0, 80);
+        $ip = Http::clientIp($this->cfg);
+        $id = 'c_' . bin2hex(random_bytes(16));
+        $secret = $method === 'none' ? null : bin2hex(random_bytes(32));
+
+        $ok = $this->store->transaction(function (array &$d) use ($id, $name, $uris, $method, $secret, $ip): bool {
+            $this->purge($d);
+            $recent = array_filter($d['registrations'][$ip] ?? [], fn ($t) => $t > time() - 3600);
+            if (count($recent) >= 20 || count($d['clients'] ?? []) >= self::MAX_CLIENTS) {
+                return false;
+            }
+            $recent[] = time();
+            $d['registrations'][$ip] = array_values($recent);
+            $d['clients'][$id] = [
+                'name' => $name,
+                'redirect_uris' => array_values($uris),
+                'auth' => $method,
+                'secret_hash' => $secret === null ? null : hash('sha256', $secret),
+                'created' => time(),
+                'last_used' => time(),
+            ];
+            return true;
+        });
+        if (!$ok) {
+            $this->error('temporarily_unavailable', 'Too many client registrations, try again later', 429);
+        }
+
+        $out = [
+            'client_id' => $id,
+            'client_id_issued_at' => time(),
+            'client_name' => $name,
+            'redirect_uris' => array_values($uris),
+            'grant_types' => ['authorization_code', 'refresh_token'],
+            'response_types' => ['code'],
+            'token_endpoint_auth_method' => $method,
+            'scope' => self::SCOPE,
+        ];
+        if ($secret !== null) {
+            $out += ['client_secret' => $secret, 'client_secret_expires_at' => 0];
+        }
+        Http::json($out, 201);
+    }
+
+    // ---------------------------------------------------------------- authorization endpoint
+
+    public function authorize(string $base): never
+    {
+        if (!$this->cfg->isInstalled()) {
+            $this->page('Not set up yet', '<p>Finish the setup first: open <code>' . Http::e($base) . '/setup</code>.</p>', 503);
+        }
+        if (Http::method() === 'POST') {
+            $this->authorizeSubmit($base);
+        }
+        $p = $_GET;
+        $client = $this->clientFor($p);
+        $nonce = bin2hex(random_bytes(32));
+        $keep = array_intersect_key($p, array_flip(['client_id', 'redirect_uri', 'code_challenge', 'resource', 'state']));
+        $keep = array_map(fn ($v) => is_string($v) ? $v : '', $keep);
+        $this->store->transaction(function (array &$d) use ($nonce, $keep): void {
+            $this->purge($d);
+            $d['tokens'][hash('sha256', $nonce)] = ['kind' => 'form', 'exp' => time() + self::FORM_TTL, 'params' => $keep];
+        });
+        $host = (string) parse_url($keep['redirect_uri'], PHP_URL_HOST);
+        $body = '<p><strong>' . Http::e($client['name']) . '</strong> wants access to the mailboxes of this server.</p>'
+            . '<p class="muted">After you allow it, you will be sent back to <strong>' . Http::e($host) . '</strong>.</p>'
+            . '<form method="post" action="' . Http::e($base) . '/oauth/authorize">'
+            . '<input type="hidden" name="nonce" value="' . $nonce . '">'
+            . '<label for="pw">Admin password</label>'
+            . '<input id="pw" type="password" name="password" autocomplete="current-password" autofocus required>'
+            . '<div class="row"><button type="submit" name="decision" value="allow">Allow access</button>'
+            . '<button type="submit" name="decision" value="deny" class="secondary" formnovalidate>Deny</button></div></form>';
+        $this->page('Connect ' . $client['name'], $body, 200, [$this->origin($keep['redirect_uri'])]);
+    }
+
+    private function authorizeSubmit(string $base): never
+    {
+        $nonce = is_string($_POST['nonce'] ?? null) ? $_POST['nonce'] : '';
+        $form = $this->store->transaction(function (array &$d) use ($nonce): ?array {
+            $this->purge($d);
+            $key = hash('sha256', $nonce);
+            $f = $d['tokens'][$key] ?? null;
+            if (($f['kind'] ?? '') !== 'form') {
+                return null;
+            }
+            return $f['params'];
+        });
+        if ($form === null) {
+            $this->page('Expired', '<p>This login form has expired. Start connecting again from your app.</p>', 400);
+        }
+        $client = $this->clientFor($form + ['response_type' => 'code', 'code_challenge_method' => 'S256']);
+        $redirect = $form['redirect_uri'];
+        $sep = str_contains($redirect, '?') ? '&' : '?';
+        $state = $form['state'] !== '' ? '&state=' . rawurlencode($form['state']) : '';
+
+        if (($_POST['decision'] ?? '') !== 'allow') {
+            $this->consumeForm($nonce);
+            Http::redirect($redirect . $sep . 'error=access_denied' . $state . '&iss=' . rawurlencode($base));
+        }
+
+        $ip = Http::clientIp($this->cfg);
+        $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+        $ok = $this->checkPassword($ip, $password);
+        if ($ok !== true) {
+            $this->page('Wrong password', '<p>' . Http::e($ok) . '</p><p><a href="javascript:history.back()">Back</a></p>', 403);
+        }
+        $this->consumeForm($nonce);
+        $code = bin2hex(random_bytes(32));
+        $this->store->transaction(function (array &$d) use ($code, $form, $client): void {
+            $d['tokens'][hash('sha256', $code)] = [
+                'kind' => 'code', 'exp' => time() + self::CODE_TTL, 'client' => $client['id'],
+                'redirect_uri' => $form['redirect_uri'], 'challenge' => $form['code_challenge'],
+            ];
+        });
+        Http::redirect($redirect . $sep . 'code=' . $code . $state . '&iss=' . rawurlencode($base));
+    }
+
+    /** true on success, otherwise a message. Rate-limited per IP and globally. */
+    public function checkPassword(string $ip, string $password): true|string
+    {
+        $hash = (string) $this->cfg->get('admin_password_hash', '');
+        $blocked = $this->store->transaction(function (array &$d) use ($ip): bool {
+            $this->purge($d);
+            $mine = array_filter($d['fails'][$ip] ?? [], fn ($t) => $t > time() - self::FAIL_WINDOW);
+            $all = array_sum(array_map(fn ($l) => count(array_filter($l, fn ($t) => $t > time() - self::FAIL_WINDOW)), $d['fails'] ?? []));
+            return count($mine) >= self::MAX_FAILS || $all >= self::MAX_FAILS * 6;
+        });
+        if ($blocked) {
+            return 'Too many failed attempts. Try again in 15 minutes.';
+        }
+        if ($hash !== '' && password_verify($password, $hash)) {
+            return true;
+        }
+        $this->store->transaction(function (array &$d) use ($ip): void {
+            $d['fails'][$ip][] = time();
+        });
+        usleep(random_int(200000, 500000));
+        return 'The admin password is not correct.';
+    }
+
+    private function consumeForm(string $nonce): void
+    {
+        $this->store->transaction(function (array &$d) use ($nonce): void {
+            unset($d['tokens'][hash('sha256', $nonce)]);
+        });
+    }
+
+    // ---------------------------------------------------------------- token endpoint
+
+    public function token(string $base): never
+    {
+        if (Http::method() !== 'POST') {
+            $this->error('invalid_request', 'POST required', 405);
+        }
+        $p = $_POST;
+        if ($p === [] && str_contains((string) ($_SERVER['CONTENT_TYPE'] ?? ''), 'json')) {
+            $p = (array) json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true);
+        }
+        [$clientId, $secret] = $this->clientCredentials($p);
+        $grant = (string) ($p['grant_type'] ?? '');
+        $result = $this->store->transaction(function (array &$d) use ($p, $clientId, $secret, $grant): array {
+            $this->purge($d);
+            $client = $d['clients'][$clientId] ?? null;
+            if ($client === null) {
+                return ['error' => 'invalid_client'];
+            }
+            if ($client['auth'] !== 'none' && ($secret === null || !hash_equals((string) $client['secret_hash'], hash('sha256', $secret)))) {
+                return ['error' => 'invalid_client'];
+            }
+            if ($grant === 'authorization_code') {
+                $key = hash('sha256', (string) ($p['code'] ?? ''));
+                $c = $d['tokens'][$key] ?? null;
+                unset($d['tokens'][$key]);
+                $verifier = (string) ($p['code_verifier'] ?? '');
+                if (($c['kind'] ?? '') !== 'code' || $c['client'] !== $clientId
+                    || (string) ($p['redirect_uri'] ?? $c['redirect_uri']) !== $c['redirect_uri']
+                    || !preg_match('/^[A-Za-z0-9._~-]{43,128}$/D', $verifier)
+                    || !hash_equals($c['challenge'], self::b64url(hash('sha256', $verifier, true)))) {
+                    return ['error' => 'invalid_grant'];
+                }
+                return $this->issue($d, $clientId);
+            }
+            if ($grant === 'refresh_token') {
+                $key = hash('sha256', (string) ($p['refresh_token'] ?? ''));
+                $r = $d['tokens'][$key] ?? null;
+                if (($r['kind'] ?? '') !== 'refresh' || $r['client'] !== $clientId) {
+                    return ['error' => 'invalid_grant'];
+                }
+                unset($d['tokens'][$key]);
+                return $this->issue($d, $clientId);
+            }
+            return ['error' => 'unsupported_grant_type'];
+        });
+        if (isset($result['error'])) {
+            $this->error($result['error'], null, $result['error'] === 'invalid_client' ? 401 : 400);
+        }
+        Http::json($result, 200, ['Pragma: no-cache']);
+    }
+
+    private function issue(array &$d, string $client): array
+    {
+        $access = bin2hex(random_bytes(32));
+        $refresh = bin2hex(random_bytes(32));
+        $d['tokens'][hash('sha256', $access)] = ['kind' => 'access', 'client' => $client, 'exp' => time() + self::ACCESS_TTL];
+        $d['tokens'][hash('sha256', $refresh)] = ['kind' => 'refresh', 'client' => $client, 'exp' => time() + self::REFRESH_TTL];
+        $d['clients'][$client]['last_used'] = time();
+        return ['access_token' => $access, 'token_type' => 'Bearer', 'expires_in' => self::ACCESS_TTL,
+            'refresh_token' => $refresh, 'scope' => self::SCOPE];
+    }
+
+    /** @return array{0: string, 1: ?string} */
+    private function clientCredentials(array $p): array
+    {
+        $id = is_string($p['client_id'] ?? null) ? $p['client_id'] : '';
+        $secret = is_string($p['client_secret'] ?? null) ? $p['client_secret'] : null;
+        $basic = $_SERVER['PHP_AUTH_USER'] ?? null;
+        if (is_string($basic) && $basic !== '') {
+            $id = urldecode($basic);
+            $secret = urldecode((string) ($_SERVER['PHP_AUTH_PW'] ?? ''));
+        }
+        return [$id, $secret];
+    }
+
+    // ---------------------------------------------------------------- connected clients (admin)
+
+    public function clients(): array
+    {
+        return $this->store->transaction(function (array &$d): array {
+            $this->purge($d);
+            $out = [];
+            foreach ($d['clients'] ?? [] as $id => $c) {
+                $out[$id] = ['name' => $c['name'], 'redirect_host' => parse_url($c['redirect_uris'][0] ?? '', PHP_URL_HOST),
+                    'created' => $c['created'], 'last_used' => $c['last_used']];
+            }
+            return $out;
+        });
+    }
+
+    public function revokeClient(string $id): void
+    {
+        $this->store->transaction(function (array &$d) use ($id): void {
+            unset($d['clients'][$id]);
+            foreach ($d['tokens'] ?? [] as $k => $t) {
+                if (($t['client'] ?? null) === $id) {
+                    unset($d['tokens'][$k]);
+                }
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    public function redirectAllowed(string $uri): bool
+    {
+        $u = parse_url($uri);
+        if (!is_array($u) || isset($u['fragment']) || !isset($u['scheme'], $u['host'])) {
+            return false;
+        }
+        $host = strtolower(trim($u['host'], '[]'));
+        $local = in_array($host, ['localhost', '127.0.0.1', '::1'], true);
+        if ($u['scheme'] !== 'https' && !($u['scheme'] === 'http' && $local)) {
+            return false;
+        }
+        foreach ($this->cfg->redirectHosts() as $allowed) {
+            $allowed = trim($allowed, '[]');
+            if ($host === $allowed || str_ends_with($host, '.' . $allowed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Validates authorization request parameters and returns the registered client. */
+    private function clientFor(array $p): array
+    {
+        $id = is_string($p['client_id'] ?? null) ? $p['client_id'] : '';
+        $redirect = is_string($p['redirect_uri'] ?? null) ? $p['redirect_uri'] : '';
+        $client = $this->store->transaction(fn (array &$d) => $d['clients'][$id] ?? null);
+        if ($client === null) {
+            $this->page('Unknown app', '<p>This app is not registered here (any more). Remove the connector in your app and add it again.</p>', 400);
+        }
+        if (!in_array($redirect, $client['redirect_uris'], true)) {
+            $this->page('Invalid request', '<p>The redirect address does not match the registered app.</p>', 400);
+        }
+        $resource = (string) ($p['resource'] ?? '');
+        if (($p['response_type'] ?? '') !== 'code' || ($p['code_challenge_method'] ?? '') !== 'S256'
+            || !preg_match('/^[A-Za-z0-9_-]{43}$/D', (string) ($p['code_challenge'] ?? ''))
+            || ($resource !== '' && !$this->resourceMatches($resource))) {
+            $this->page('Invalid request', '<p>The app sent an incomplete or unsupported authorization request (PKCE S256 required).</p>', 400);
+        }
+        return $client + ['id' => $id];
+    }
+
+    private function resourceMatches(string $resource): bool
+    {
+        $base = Http::baseUrl($this->cfg);
+        $r = rtrim($resource, '/');
+        return in_array($r, [$base, $base . '/mcp', $base . '/index.php'], true);
+    }
+
+    private function purge(array &$d): void
+    {
+        $now = time();
+        foreach ($d['tokens'] ?? [] as $k => $t) {
+            if (($t['exp'] ?? 0) < $now) {
+                unset($d['tokens'][$k]);
+            }
+        }
+        foreach ($d['clients'] ?? [] as $k => $c) {
+            if (($c['last_used'] ?? 0) < $now - self::CLIENT_IDLE_TTL) {
+                unset($d['clients'][$k]);
+            }
+        }
+        foreach (['fails', 'registrations'] as $bucket) {
+            foreach ($d[$bucket] ?? [] as $ip => $list) {
+                $list = array_values(array_filter($list, fn ($t) => $t > $now - 3600));
+                if ($list === []) {
+                    unset($d[$bucket][$ip]);
+                } else {
+                    $d[$bucket][$ip] = $list;
+                }
+            }
+        }
+    }
+
+    private function origin(string $url): string
+    {
+        $u = parse_url($url);
+        return ($u['scheme'] ?? 'https') . '://' . ($u['host'] ?? '') . (isset($u['port']) ? ':' . $u['port'] : '');
+    }
+
+    public static function b64url(string $raw): string
+    {
+        return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+    }
+
+    private function error(string $code, ?string $description = null, int $status = 400): never
+    {
+        Http::json(array_filter(['error' => $code, 'error_description' => $description]), $status);
+    }
+
+    private function page(string $title, string $body, int $status = 200, array $formTargets = []): never
+    {
+        Http::html(Page::render($title, $body), $status, $formTargets);
+    }
+}

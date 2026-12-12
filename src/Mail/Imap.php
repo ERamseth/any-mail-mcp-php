@@ -1,0 +1,440 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp\Mail;
+
+use AnyMailMcp\UserError;
+use DirectoryTree\ImapEngine\BodyStructureCollection;
+use DirectoryTree\ImapEngine\BodyStructurePart;
+use DirectoryTree\ImapEngine\Connection\Streams\ImapStream;
+use DirectoryTree\ImapEngine\Exceptions\ImapCommandException;
+use DirectoryTree\ImapEngine\FolderInterface;
+use DirectoryTree\ImapEngine\Mailbox;
+use DirectoryTree\ImapEngine\MessageInterface;
+use DirectoryTree\ImapEngine\Support\Str;
+use Throwable;
+
+/**
+ * Thin adapter over ImapEngine (pure PHP, no ext-imap). Folder names are UTF-8 everywhere in
+ * this class; UIDs are IMAP UIDs of the given folder. One instance = one connection.
+ */
+final class Imap
+{
+    private ?Mailbox $mailbox = null;
+    private ?array $folderCache = null;
+
+    /** @param array $account normalized account with decrypted imap password */
+    public function __construct(private readonly array $account)
+    {
+    }
+
+    public function __destruct()
+    {
+        try {
+            $this->mailbox?->disconnect();
+        } catch (Throwable) {
+        }
+    }
+
+    public function mailbox(): Mailbox
+    {
+        if ($this->mailbox !== null) {
+            return $this->mailbox;
+        }
+        $s = $this->account['imap'];
+        if (!preg_match('/^[a-z0-9.-]+$/i', $s['host'])) {
+            throw new UserError('IMAP host is not configured for ' . $this->account['email']);
+        }
+        $mb = new Mailbox([
+            'host' => $s['host'],
+            'port' => $s['port'],
+            'encryption' => match ($s['encryption']) { 'starttls' => 'starttls', 'none' => 'tcp', default => 'ssl' },
+            'validate_cert' => $s['validate_cert'],
+            'username' => $s['username'],
+            'password' => $s['password'],
+            'timeout' => 20,
+        ]);
+        try {
+            $mb->connect(new ImapConnection(new ImapStream()));
+        } catch (Throwable $e) {
+            $msg = preg_replace('/\s+/', ' ', $e->getMessage()) ?? '';
+            throw new UserError('IMAP connection to ' . $s['host'] . ':' . $s['port'] . ' failed: ' . mb_substr($msg, 0, 200));
+        }
+        return $this->mailbox = $mb;
+    }
+
+    // ------------------------------------------------------------ folders
+
+    /** @return list<array{name: string, delimiter: string, special: ?string, flags: list<string>}> */
+    public function folders(): array
+    {
+        if ($this->folderCache !== null) {
+            return $this->folderCache;
+        }
+        $out = [];
+        foreach ($this->mailbox()->folders()->get() as $f) {
+            $flags = array_map('strtolower', $f->flags());
+            $special = null;
+            foreach (['sent', 'drafts', 'trash', 'junk', 'archive'] as $k) {
+                if (in_array('\\' . $k, $flags, true)) {
+                    $special = $k;
+                }
+            }
+            $out[] = ['name' => Str::fromImapUtf7($f->path()), 'delimiter' => (string) $f->delimiter(), 'special' => $special, 'flags' => $f->flags()];
+        }
+        usort($out, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+        return $this->folderCache = $out;
+    }
+
+    public function folder(string $name): FolderInterface
+    {
+        if ($name === '' || preg_match('/[\x00-\x1f*%]/', $name)) {
+            throw new UserError('Invalid folder name: ' . $name);
+        }
+        $f = $this->mailbox()->folders()->find($name);
+        if ($f === null) {
+            throw new UserError('Folder not found: "' . $name . '". Use list_folders to see the exact names.');
+        }
+        return $f;
+    }
+
+    /** Sent / Drafts / Trash: configured name, else SPECIAL-USE flag, else a common name. */
+    public function specialFolder(string $kind): ?string
+    {
+        $configured = $this->account['folders'][$kind] ?? null;
+        if ($configured !== null) {
+            return $configured;
+        }
+        $folders = $this->folders();
+        foreach ($folders as $f) {
+            if ($f['special'] === $kind) {
+                return $f['name'];
+            }
+        }
+        $candidates = [
+            'sent' => ['Sent', 'Sent Items', 'Sent Messages', 'Gesendet', 'Gesendete Elemente', 'Gesendete Objekte', 'Envoyés', '[Gmail]/Sent Mail'],
+            'drafts' => ['Drafts', 'Entwürfe', 'Brouillons', '[Gmail]/Drafts'],
+            'trash' => ['Trash', 'Deleted Items', 'Deleted Messages', 'Papierkorb', 'Gelöschte Elemente', 'Corbeille', '[Gmail]/Trash', '[Gmail]/Bin'],
+        ][$kind] ?? [];
+        $byLower = [];
+        foreach ($folders as $f) {
+            $byLower[strtolower($f['name'])] = $f['name'];
+        }
+        foreach ($candidates as $c) {
+            foreach ([$c, 'INBOX.' . $c, 'INBOX/' . $c] as $n) {
+                if (isset($byLower[strtolower($n)])) {
+                    return $byLower[strtolower($n)];
+                }
+            }
+        }
+        return null;
+    }
+
+    public function requireSpecial(string $kind): string
+    {
+        return $this->specialFolder($kind) ?? throw new UserError(
+            'No ' . $kind . ' folder found for ' . $this->account['email'] . '; set it in the account settings.'
+        );
+    }
+
+    /** @return array{messages: ?int, unseen: ?int} */
+    public function status(string $name): array
+    {
+        try {
+            $s = $this->folder($name)->status();
+            return ['messages' => isset($s['MESSAGES']) ? (int) $s['MESSAGES'] : null, 'unseen' => isset($s['UNSEEN']) ? (int) $s['UNSEEN'] : null];
+        } catch (Throwable) {
+            return ['messages' => null, 'unseen' => null];
+        }
+    }
+
+    public function createFolder(string $name): void
+    {
+        $this->assertValidName($name);
+        $this->mailbox()->folders()->create($name);
+        $this->folderCache = null;
+    }
+
+    public function renameFolder(string $from, string $to): void
+    {
+        $this->assertValidName($to);
+        $this->folder($from)->move($to);
+        $this->folderCache = null;
+    }
+
+    public function deleteFolder(string $name): void
+    {
+        $this->folder($name)->delete();
+        $this->folderCache = null;
+    }
+
+    private function assertValidName(string $name): void
+    {
+        if ($name === '' || mb_strlen($name) > 200 || preg_match('/[\x00-\x1f*%]/', $name)) {
+            throw new UserError('Invalid folder name');
+        }
+    }
+
+    // ------------------------------------------------------------ messages
+
+    /** @return int[] matching UIDs, newest (highest UID) first */
+    public function search(string $folder, array $f): array
+    {
+        $q = $this->folder($folder)->messages();
+        foreach (['from', 'to', 'cc', 'subject', 'text', 'body'] as $k) {
+            if (isset($f[$k]) && $f[$k] !== '') {
+                $q->{$k}((string) $f[$k]);
+            }
+        }
+        if (isset($f['since'])) {
+            $q->since($f['since']);
+        }
+        if (isset($f['before'])) {
+            $q->before($f['before']);
+        }
+        foreach (['unseen' => ['unseen', 'seen'], 'flagged' => ['flagged', 'unflagged'], 'answered' => ['answered', 'unanswered']] as $k => [$yes, $no]) {
+            if (isset($f[$k])) {
+                $q->{$f[$k] ? $yes : $no}();
+            }
+        }
+        if (!empty($f['message_id'])) {
+            $q->messageId((string) $f['message_id']);
+        }
+        try {
+            $uids = array_map('intval', $q->uids()->all());
+        } catch (ImapCommandException $e) {
+            throw new UserError('The mail server rejected this search; try simpler filters (' . mb_substr($e->getMessage(), 0, 160) . ')');
+        }
+        rsort($uids, SORT_NUMERIC);
+        return $uids;
+    }
+
+    /** Header/flag summaries for the given UIDs, in the given order. */
+    public function summaries(string $folder, array $uids): array
+    {
+        if ($uids === []) {
+            return [];
+        }
+        $msgs = $this->folder($folder)->messages()->withHeaders()->withFlags()->withSize()->uid($uids)->get();
+        $by = [];
+        foreach ($msgs as $m) {
+            $by[$m->uid()] = $this->summary($m);
+        }
+        return array_values(array_filter(array_map(fn ($u) => $by[$u] ?? null, $uids)));
+    }
+
+    public function fetch(string $folder, int $uid, bool $structure = true): MessageInterface
+    {
+        $q = $this->folder($folder)->messages()->withHeaders()->withFlags()->withSize();
+        if ($structure) {
+            $q->withBodyStructure();
+        }
+        $m = $q->find($uid);
+        if ($m === null) {
+            throw new UserError('Message UID ' . $uid . ' not found in "' . $folder . '"');
+        }
+        return $m;
+    }
+
+    public function summary(MessageInterface $m): array
+    {
+        $flags = array_map('strtolower', $m->flags());
+        return [
+            'uid' => $m->uid(),
+            'subject' => (string) $m->subject(),
+            'from' => self::fmt($m->from()),
+            'to' => implode(', ', array_map([self::class, 'fmt'], $m->to())),
+            'date' => $m->date()?->toRfc2822String() ?? '',
+            'seen' => in_array('\\seen', $flags, true),
+            'flagged' => in_array('\\flagged', $flags, true),
+            'answered' => in_array('\\answered', $flags, true),
+            'size_bytes' => (int) $m->size(),
+        ];
+    }
+
+    /** Raw header block of a fetched message. */
+    public function rawHeader(MessageInterface $m): string
+    {
+        return $m->head();
+    }
+
+    /**
+     * Text, HTML, calendar part and attachment list, fetched part by part (never the whole message).
+     * @return array{text: string, html: string, calendar: string, attachments: list<array>}
+     */
+    public function body(MessageInterface $m): array
+    {
+        $out = ['text' => '', 'html' => '', 'calendar' => '', 'attachments' => []];
+        $structure = $m->bodyStructure();
+        if ($structure === null) {
+            return $out;
+        }
+        foreach ($this->leaves($structure) as $p) {
+            $name = $p->filename() !== null ? Mime::decodeHeader($p->filename()) : '';
+            $type = strtolower($p->type() . '/' . $p->subtype());
+            $isBody = $name === '' && in_array($type, ['text/plain', 'text/html', 'text/calendar'], true);
+            if ($isBody) {
+                $key = ['text/plain' => 'text', 'text/html' => 'html', 'text/calendar' => 'calendar'][$type];
+                if ($out[$key] === '' && (int) $p->size() < 2_000_000) {
+                    $out[$key] = mb_substr($this->decodePart($m, $p, true), 0, 100000);
+                }
+                continue;
+            }
+            if ($name !== '' || $p->isAttachment()) {
+                $out['attachments'][] = [
+                    'name' => $name !== '' ? $name : 'part-' . $p->partNumber(),
+                    'section' => $p->partNumber(),
+                    'mime_type' => $type,
+                    'size_bytes' => self::decodedSize($p),
+                    'inline' => $p->isInline(),
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /** @return array{name: string, mime: string, data: string} */
+    public function part(string $folder, int $uid, string $section, int $maxBytes): array
+    {
+        if (!preg_match('/^[1-9][0-9]*(\.[1-9][0-9]*)*$/D', $section)) {
+            throw new UserError('Invalid MIME section "' . $section . '" (use the section from read_message)');
+        }
+        $m = $this->fetch($folder, $uid);
+        $structure = $m->bodyStructure();
+        $p = $structure?->find($section);
+        if ($p === null && $section === '1' && $structure !== null) {
+            $leaves = $this->leaves($structure);
+            $p = count($leaves) === 1 ? $leaves[0] : null;
+        }
+        if (!$p instanceof BodyStructurePart) {
+            throw new UserError('MIME section ' . $section . ' not found in message ' . $uid);
+        }
+        if (self::decodedSize($p) > $maxBytes) {
+            throw new UserError(sprintf('Attachment is %.1f MB; the limit here is %.1f MB', self::decodedSize($p) / 1e6, $maxBytes / 1e6));
+        }
+        $name = $p->filename() !== null ? Mime::decodeHeader($p->filename()) : 'part-' . $section;
+        return ['name' => $name, 'mime' => strtolower($p->type() . '/' . $p->subtype()), 'data' => $this->decodePart($m, $p, false)];
+    }
+
+    /** Complete raw message (header + body), e.g. to send a stored draft as is. */
+    public function raw(string $folder, int $uid): string
+    {
+        $m = $this->folder($folder)->messages()->withHeaders()->withBody()->find($uid);
+        if ($m === null) {
+            throw new UserError('Message UID ' . $uid . ' not found in "' . $folder . '"');
+        }
+        return (string) $m;
+    }
+
+    /** @param array<string, bool> $flags seen/flagged/answered => set or clear */
+    public function setFlags(string $folder, array $uids, array $flags): void
+    {
+        $this->assertExist($folder, $uids);
+        $conn = $this->mailbox()->connection();
+        foreach ($flags as $k => $on) {
+            $conn->store(['\\' . ucfirst($k)], $uids, mode: $on ? '+' : '-');
+        }
+    }
+
+    public function move(string $from, array $uids, string $to): void
+    {
+        $target = $this->folder($to)->path(); // raw (modified UTF-7) path as the server expects it
+        $this->assertExist($from, $uids);     // also selects the source folder
+        $conn = $this->mailbox()->connection();
+        if (in_array('MOVE', $this->capabilities(), true)) {
+            $conn->move($target, $uids);
+            return;
+        }
+        $conn->copy($target, $uids);
+        $this->expunge($from, $uids);
+    }
+
+    /** Permanently removes the given messages (\Deleted + UID EXPUNGE when supported). */
+    public function expunge(string $folder, array $uids): void
+    {
+        $this->assertExist($folder, $uids);
+        $conn = $this->mailbox()->connection();
+        $conn->store(['\\Deleted'], $uids, mode: '+');
+        if (in_array('UIDPLUS', $this->capabilities(), true) && $conn instanceof ImapConnection) {
+            $conn->uidExpunge($uids);
+        } else {
+            $this->folder($folder)->expunge();
+        }
+    }
+
+    /** Stores a message; returns the new UID when the server reports it (UIDPLUS). */
+    public function append(string $folder, string $message, array $flags = []): ?int
+    {
+        $uid = $this->folder($folder)->messages()->append($message, $flags);
+        return $uid > 0 ? $uid : null;
+    }
+
+    public function capabilities(): array
+    {
+        return array_map('strtoupper', $this->mailbox()->capabilities());
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    private function assertExist(string $folder, array $uids): void
+    {
+        $found = array_map('intval', $this->folder($folder)->messages()->uid($uids)->uids()->all());
+        $missing = array_diff($uids, $found);
+        if ($missing !== []) {
+            throw new UserError('UID(s) ' . implode(', ', $missing) . ' not found in "' . $folder . '"');
+        }
+    }
+
+    /** @return list<BodyStructurePart> leaf parts in IMAP section order */
+    private function leaves(BodyStructureCollection|BodyStructurePart $node): array
+    {
+        if ($node instanceof BodyStructurePart) {
+            return [$node];
+        }
+        $out = [];
+        foreach ($node->parts() as $child) {
+            array_push($out, ...$this->leaves($child));
+        }
+        return $out;
+    }
+
+    private function decodePart(MessageInterface $m, BodyStructurePart $p, bool $asText): string
+    {
+        $raw = (string) $m->bodyPart($p->partNumber(), true);
+        $data = match (strtolower((string) $p->encoding())) {
+            'base64' => base64_decode(preg_replace('/\s+/', '', $raw) ?? '', false),
+            'quoted-printable' => quoted_printable_decode($raw),
+            default => $raw,
+        };
+        if ($data === false) {
+            throw new UserError('Message part ' . $p->partNumber() . ' could not be decoded');
+        }
+        if ($asText) {
+            $charset = strtoupper((string) ($p->charset() ?? 'UTF-8'));
+            if ($charset !== 'UTF-8' && $charset !== 'US-ASCII') {
+                $conv = @mb_convert_encoding($data, 'UTF-8', $charset === 'ISO-8859-1' ? 'Windows-1252' : $charset);
+                $data = is_string($conv) ? $conv : $data;
+            }
+            if (!mb_check_encoding($data, 'UTF-8')) {
+                $data = mb_convert_encoding($data, 'UTF-8', 'Windows-1252');
+            }
+        }
+        return $data;
+    }
+
+    private static function decodedSize(BodyStructurePart $p): int
+    {
+        $size = (int) $p->size();
+        return strtolower((string) $p->encoding()) === 'base64' ? (int) floor($size * 3 / 4) : $size;
+    }
+
+    public static function fmt(?object $addr): string
+    {
+        if ($addr === null) {
+            return '';
+        }
+        $name = trim((string) $addr->name());
+        $email = (string) $addr->email();
+        return $name !== '' && strcasecmp($name, $email) !== 0 ? $name . ' <' . $email . '>' : $email;
+    }
+}

@@ -1,0 +1,26 @@
+{
+    "name": "dave2sidefyn/any-mail-mcp-php",
+    "description": "MCP server that gives Claude and ChatGPT access to any IMAP/SMTP mailbox. Pure PHP, runs on any web host.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "directorytree/imapengine": "^1.28",
+        "smalot/pdfparser": "^2.12"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.5"
+    },
+    "suggest": {
+        "ext-gd": "Downscale large image attachments",
+        "ext-sodium": "Encrypt stored mail passwords",
+        "ext-zip": "Read DOCX/XLSX attachments",
+        "ext-dom": "Read DOCX/XLSX attachments"
+    },
+    "autoload": { "psr-4": { "AnyMailMcp\\": "src/" } },
+    "autoload-dev": { "psr-4": { "AnyMailMcp\\Tests\\": "tests/" } },
+    "config": { "platform": { "php": "8.2.0" }, "sort-packages": true }
+}
