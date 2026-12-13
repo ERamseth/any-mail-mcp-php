@@ -1,8 +1,10 @@
 # any-mail-mcp-php
 
-**Give Claude and ChatGPT access to the mail on your own domain – pure PHP, runs on the same web hosting as your mailboxes. No Node, no Docker.**
+**Your e-mail is self-hosted – in Plesk, cPanel or on your own server – and you want to use it with AI. any-mail-mcp connects it to Claude and ChatGPT.**
 
-Gmail and Outlook have ready-made connectors; mailboxes at Plesk, cPanel, Infomaniak, Hostpoint or your own mail server don't. any-mail-mcp fills that gap: it speaks plain IMAP/SMTP, so it works with any standard mail server (the big providers work too).
+Pure PHP: it runs on the same web hosting as your mailboxes. No Node, no Docker, no third-party service in between.
+
+Gmail and Outlook have ready-made AI connectors; self-hosted mailboxes don't. any-mail-mcp fills that gap with plain IMAP/SMTP, so it works with any standard mail server (Plesk, cPanel, DirectAdmin, ISPConfig, Mailcow, Postfix/Dovecot …). The big providers work too.
 
 > Status: work in progress, not ready for use yet. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -44,4 +46,4 @@ Prefer not to do it yourself? [sidefyn](https://sidefyn.ch) installs and hosts a
 
 ## License
 
-MIT – made by [sidefyn](https://sidefyn.ch) in Bern, Switzerland.
+MIT – made by [sidefyn](https://sidefyn.ch).

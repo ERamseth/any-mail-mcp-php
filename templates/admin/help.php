@@ -1,12 +1,12 @@
 <?php /** @var string $base @var list<array> $hints @var Closure $e @var Closure $view */ ?>
-<p>any-mail-mcp connects <b>Claude</b> and <b>ChatGPT</b> with e-mail on <b>your own domain</b> – the mailboxes at your web hosting
-(Plesk, cPanel, Infomaniak, Hostpoint, your own mail server …), for which there is no ready-made connector. You install it once on your web space;
+<p><b>Your e-mail is self-hosted – in Plesk, cPanel or on your own server – and you want to use it with AI?</b>
+any-mail-mcp connects those mailboxes with <b>Claude</b> and <b>ChatGPT</b>; there is no ready-made connector for them. You install it once on your web space;
 afterwards Claude can read, search and draft e-mails for you – only in the mailboxes you add, and only with the permissions you choose.</p>
 <?= $view('partials/how-it-works', ['base' => $base]) ?>
 
 <h2>What you need</h2>
 <ul>
-  <li>Web space with <b>PHP 8.2 or newer</b> and <b>HTTPS</b> – for example a subdomain like <code>mail-ai.your-domain.ch</code>.</li>
+  <li>Web space with <b>PHP 8.2 or newer</b> and <b>HTTPS</b> – for example a subdomain like <code>mail-ai.your-domain.com</code>.</li>
   <li>The <b>e-mail address and password</b> of the mailbox – the same your mail app uses.</li>
   <li>A <b>Claude</b> account (Free allows one custom connector) – or <b>ChatGPT</b> with custom MCP servers / developer mode.</li>
 </ul>

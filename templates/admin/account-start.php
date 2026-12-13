@@ -9,7 +9,7 @@ $labels = ['en' => 'English', 'de' => 'Deutsch'];
   </ol>
   The server settings (IMAP and SMTP) are looked up automatically. You can check them in the next step.</div>
 <details open>
-  <summary>Mail on your own domain (Plesk, cPanel, Infomaniak, Hostpoint …)</summary>
+  <summary>Mail on your own domain (Plesk, cPanel, DirectAdmin, own server …)</summary>
   <?= $view('partials/hosting-tips') ?>
 </details>
 <details>
@@ -30,7 +30,7 @@ $labels = ['en' => 'English', 'de' => 'Deutsch'];
   <input id="pw" type="password" name="password" autocomplete="new-password" required>
   <p class="hint">Stored encrypted on your server. It is never shown again or sent to Claude.</p>
   <label for="name">Your name, as recipients see it</label>
-  <input id="name" name="name" value="<?= $e($name) ?>" placeholder="Anna Muster">
+  <input id="name" name="name" value="<?= $e($name) ?>" placeholder="Alex Smith">
   <label for="lang">Language of texts the server writes</label>
   <select id="lang" name="language">
     <?php foreach ($languages as $l): ?><option value="<?= $e($l) ?>"<?= $l === $language ? ' selected' : '' ?>><?= $e($labels[$l] ?? $l) ?></option><?php endforeach ?>

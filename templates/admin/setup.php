@@ -3,7 +3,7 @@
 $icon = ['ok' => '✅', 'warn' => '⚠️', 'fail' => '❌'];
 ?>
 <?= $view('partials/steps', ['current' => 1]) ?>
-<p>any-mail-mcp lets <b>Claude</b> or <b>ChatGPT</b> read, search and draft e-mails in mailboxes on <b>your own domain</b> – at your web hosting or your own mail server.
+<p><b>Self-hosted e-mail meets AI.</b> any-mail-mcp lets <b>Claude</b> or <b>ChatGPT</b> read, search and draft e-mails in your self-hosted mailboxes – in Plesk, cPanel or on your own mail server.
 Setup takes about 5 minutes: choose an admin password, add a mailbox, connect Claude.</p>
 <?= $view('partials/how-it-works', ['base' => $ui->base]) ?>
 
