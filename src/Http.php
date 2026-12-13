@@ -42,13 +42,22 @@ final class Http
         return $dir === '' ? '' : '/' . ltrim($dir, '/');
     }
 
-    /** Public base URL without trailing slash, e.g. https://mail.example.com */
+    /**
+     * Public base URL without trailing slash, e.g. https://mail.example.com. Pinned in the config (public_url)
+     * once an admin signs in, so links and OAuth metadata never depend on the Host header of a request.
+     */
     public static function baseUrl(Config $cfg): string
     {
         $fixed = $cfg->get('public_url');
         if (is_string($fixed) && $fixed !== '') {
             return rtrim($fixed, '/');
         }
+        return self::detectedBaseUrl($cfg);
+    }
+
+    /** Base URL as seen in the current request. */
+    public static function detectedBaseUrl(Config $cfg): string
+    {
         $scheme = self::isHttps($cfg) ? 'https' : 'http';
         return $scheme . '://' . self::host($cfg) . self::basePath();
     }
@@ -94,8 +103,11 @@ final class Http
         return (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
     }
 
-    public static function securityHeaders(): void
+    public static function securityHeaders(?Config $cfg = null): void
     {
+        if ($cfg !== null && self::isHttps($cfg) && !self::isLocal()) {
+            header('Strict-Transport-Security: max-age=31536000'); // browsers then never try plain HTTP for this site
+        }
         header('Cache-Control: no-store');
         header('X-Content-Type-Options: nosniff');
         header('Referrer-Policy: no-referrer');

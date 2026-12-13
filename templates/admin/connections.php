@@ -37,7 +37,8 @@ $who = fn (string $id) => $showPerson ? '<div class="muted">' . $e($names[$id] ?
   <tr>
     <td><?= $e($t['name'] ?? 'token') ?></td>
     <td><?= $who((string) ($t['user'] ?? AnyMailMcp\Users::LEGACY_ADMIN)) ?></td>
-    <td class="muted">created <?= $date((int) ($t['created'] ?? 0)) ?></td>
+    <td class="muted">created <?= $date((int) ($t['created'] ?? 0)) ?><?php $x = (int) ($t['expires'] ?? 0); ?>
+      <?= $x === 0 ? '· no expiry' : ($x < time() ? '· <span class="err-text">expired</span>' : '· valid until ' . $e(date('M j, Y', $x))) ?></td>
     <td><?= $button(['action' => 'delete_token', 'id' => (string) $hash], 'Delete') ?></td>
   </tr>
 <?php endforeach ?>
@@ -47,5 +48,8 @@ $who = fn (string $id) => $showPerson ? '<div class="muted">' . $e($names[$id] ?
   <?= $ui->csrf() ?>
   <input type="hidden" name="action" value="create_token">
   <input name="name" placeholder="Name, e.g. n8n" maxlength="60" style="flex:1">
+  <select name="days" aria-label="Valid for" style="width:auto">
+    <option value="90">valid 90 days</option><option value="30">valid 30 days</option><option value="365">valid 1 year</option><option value="0">no expiry</option>
+  </select>
   <button>Create token</button>
 </form>

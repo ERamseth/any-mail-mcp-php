@@ -55,6 +55,24 @@ final class Ui
         return $this->isAdmin() ? $all : array_intersect_key($all, array_flip($this->user()['mailboxes'] ?? []));
     }
 
+    /** Pins the site address on the first admin sign-in over HTTPS (see Http::baseUrl). */
+    public function pinPublicUrl(): void
+    {
+        $fixed = $this->cfg->get('public_url');
+        if ((!is_string($fixed) || $fixed === '') && !Http::isLocal() && Http::isHttps($this->cfg) && $this->isAdmin()) {
+            $this->cfg->set('public_url', Http::detectedBaseUrl($this->cfg));
+            $this->cfg->save();
+        }
+    }
+
+    /** The address this request came in on, when it differs from the pinned one (domain moved). */
+    public function otherAddress(): ?string
+    {
+        $fixed = $this->cfg->get('public_url');
+        $here = Http::detectedBaseUrl($this->cfg);
+        return is_string($fixed) && $fixed !== '' && !Http::isLocal() && Http::isHttps($this->cfg) && rtrim($fixed, '/') !== $here ? $here : null;
+    }
+
     public function url(string $path): string
     {
         return $this->base . $path;

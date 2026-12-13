@@ -71,6 +71,7 @@ final class Admin
             [$id, $error] = $ui->oauth->checkLogin(Http::clientIp($ui->cfg), $ui->post('login'), $ui->post('password'));
             if ($id !== null) {
                 $ui->session->start($id);
+                $ui->pinPublicUrl();
                 $ui->redirect('/admin');
             }
         }
@@ -114,6 +115,12 @@ final class Admin
     {
         $status = new MailboxStatus($ui->cfg, new Crypto($ui->cfg->dataDir));
         $accounts = $ui->visibleAccounts();
+        if ($ui->isPost() && $ui->post('action') === 'use_address' && $ui->isAdmin() && ($other = $ui->otherAddress()) !== null) {
+            $ui->cfg->set('public_url', $other);
+            $ui->cfg->save();
+            $ui->session->flash('ok', 'This site now uses ' . $other . '. Reconnect your apps with the new connector URL.');
+            Http::redirect($other . '/admin');
+        }
         if ($ui->isPost() && $ui->post('action') === 'check') {
             foreach ($accounts as $acc) {
                 $status->check($acc);
@@ -141,6 +148,8 @@ final class Admin
             'usedBy' => $usedBy,
             'people' => count($users),
             'status' => $status->all(),
+            'otherAddress' => $ui->isAdmin() ? $ui->otherAddress() : null,
+            'dataInWebRoot' => $ui->isAdmin() && $ui->cfg->dataInWebRoot(),
             'lastUse' => (new ActivityLog($ui->cfg->dataDir))->lastUse(),
             'connected' => $ui->oauth->clients($mine) !== []
                 || array_filter((array) $ui->cfg->get('api_tokens', []), fn ($t) => ($t['user'] ?? Users::LEGACY_ADMIN) === $mine) !== [],
@@ -191,10 +200,15 @@ final class Admin
             $name = trim($ui->post('name'));
             $login = strtolower(trim($ui->post('login')));
             $error = $name === '' ? 'Please enter your name.' : Users::loginProblem($login);
+            if ($error === null && $login !== $user['login']) {
+                // A new login is a new way in: confirm it with the current password.
+                [$ok, $problem] = $ui->oauth->checkLogin(Http::clientIp($ui->cfg), $user['login'], $ui->post('current'));
+                $error = $ok === null ? ($ui->post('current') === '' ? 'Enter your current password to change your login.' : $problem) : null;
+            }
             if ($error === null) {
                 try {
                     $ui->users->update($ui->userId(), ['name' => mb_substr($name, 0, 80), 'login' => $login]);
-                    $ui->session->flash('ok', 'Saved. You sign in with ' . $login . ' from now on.');
+                    $ui->session->flash('ok', $login !== $user['login'] ? 'Saved. You sign in with ' . $login . ' from now on.' : 'Saved.');
                     $ui->redirect('/admin/profile');
                 } catch (\AnyMailMcp\UserError $x) {
                     $error = $x->getMessage();
@@ -207,8 +221,9 @@ final class Admin
             if ($ok !== null && $error === null) {
                 $ui->users->setPassword($ui->userId(), $ui->post('password'));
                 $ui->session->endAll($ui->userId());
+                $ui->oauth->revokeUser($ui->userId()); // apps connected with the old password must sign in again
                 $ui->session->start($ui->userId());
-                $ui->session->flash('ok', 'Password changed. Connected apps stay connected; remove them under Connections if needed.');
+                $ui->session->flash('ok', 'Password changed. For safety, all your apps were signed out – reconnect Claude or ChatGPT with the new password.');
                 $ui->redirect('/admin/profile');
             }
         }

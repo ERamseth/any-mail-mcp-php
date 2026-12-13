@@ -55,11 +55,66 @@ final class Config
         if (is_string($env) && $env !== '') {
             return rtrim($env, '/');
         }
-        $sibling = dirname($appDir) . '/' . basename($appDir) . '-data';
+        $sibling = self::siblingDir($appDir);
         if (is_dir($sibling)) {
             return $sibling;
         }
-        return $appDir . '/data';
+        $inside = $appDir . '/data';
+        return self::moveOutOfWebRoot($inside, $sibling) ? $sibling : $inside;
+    }
+
+    private static function siblingDir(string $appDir): string
+    {
+        return dirname($appDir) . '/' . basename($appDir) . '-data';
+    }
+
+    /**
+     * Moves data/ out of the web root without the admin doing anything: only when the folder next to the app
+     * is outside the web root and may be created. A fresh install starts there; an existing data/ folder is moved
+     * once (a rename, so the files keep their permissions). Not on the built-in development server.
+     */
+    private static function moveOutOfWebRoot(string $inside, string $sibling): bool
+    {
+        if (PHP_SAPI === 'cli-server' || PHP_SAPI === 'cli' || !self::outsideWebRoot($sibling) || !@is_writable(dirname($sibling))) {
+            return false;
+        }
+        $lock = @fopen(dirname($sibling) . '/.' . basename($sibling) . '.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            return false;
+        }
+        try {
+            if (is_dir($sibling)) {
+                return true; // another request just did it
+            }
+            $ok = is_dir($inside) ? @rename($inside, $sibling) : @mkdir($sibling, 0700);
+            if ($ok) {
+                @chmod($sibling, 0700);
+                error_log('any-mail-mcp: data folder is now ' . $sibling . ' (outside the web root)');
+            }
+            return $ok;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+            @unlink(dirname($sibling) . '/.' . basename($sibling) . '.lock');
+        }
+    }
+
+    private static function outsideWebRoot(string $dir): bool
+    {
+        $root = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+        if ($root === false || $root === '') {
+            return false; // unknown web root: don't guess
+        }
+        $parent = realpath(dirname($dir));
+        return $parent !== false && !str_starts_with($parent . '/' . basename($dir) . '/', rtrim($root, '/') . '/');
+    }
+
+    /** True when the data folder is reachable below the web root (then admins see a hint). */
+    public function dataInWebRoot(): bool
+    {
+        $root = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+        $data = realpath($this->dataDir);
+        return PHP_SAPI !== 'cli-server' && $root !== false && $root !== '' && $data !== false && str_starts_with($data . '/', rtrim($root, '/') . '/');
     }
 
     public function ensureDataDir(): void

@@ -47,3 +47,4 @@ Origin: private single-installation server (v1.4). This repo is a fresh, generic
 - Done: activity log (/admin/activity, per mailbox), mailbox status with unread counts on the overview, signature editor with logo upload.
 - Done: teams – logins per person (admin/user), mailbox access per person, invitation links, personal signatures, per-person connections and activity. Old single-password installs become login "admin".
 - Done: statistics page (per day, person, app, mailbox, action; counts only, 400 days).
+- Done: security hardening (password change signs out apps, per-login limits, HSTS, pinned site address, data folder moves out of the web root, token expiry, session max age, prompt-injection hint).

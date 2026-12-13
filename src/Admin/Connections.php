@@ -42,8 +42,10 @@ final class Connections
                 case 'create_token':
                     $newToken = 'amm_' . bin2hex(random_bytes(24));
                     $name = mb_substr(trim($ui->post('name')), 0, 60) ?: 'token';
-                    $this->updateTokens(function (array &$t) use ($newToken, $name, $me): void {
-                        $t[hash('sha256', $newToken)] = ['name' => $name, 'created' => time(), 'user' => $me];
+                    $days = (int) $ui->post('days');
+                    $expires = in_array($days, [30, 90, 365], true) ? time() + $days * 86400 : 0;
+                    $this->updateTokens(function (array &$t) use ($newToken, $name, $me, $expires): void {
+                        $t[hash('sha256', $newToken)] = ['name' => $name, 'created' => time(), 'user' => $me, 'expires' => $expires];
                     });
                     break;
             }

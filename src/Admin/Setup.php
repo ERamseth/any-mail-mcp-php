@@ -45,6 +45,7 @@ final class Setup
             if ($error === null) {
                 [$id] = $ui->users->create($ui->post('name'), $login, 'admin', [], $ui->post('password'));
                 $ui->session->start($id);
+                $ui->pinPublicUrl();
                 $ui->session->flash('ok', 'Your admin account is ready. Now add your first mailbox.');
                 $ui->redirect('/admin/account');
             }

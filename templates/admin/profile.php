@@ -9,6 +9,8 @@
     <div><label for="name">Your name</label><input id="name" name="name" value="<?= $e($user['name']) ?>" required></div>
     <div><label for="login">Your e-mail (login)</label><input id="login" name="login" value="<?= $e($user['login']) ?>" autocomplete="username" required></div>
   </div>
+  <label for="cur-login">Current password <span class="muted">(only needed when you change your e-mail)</span></label>
+  <input id="cur-login" type="password" name="current" autocomplete="current-password">
   <div class="row"><button class="secondary">Save</button></div>
 </form>
 
@@ -23,6 +25,7 @@
 <?php endif ?>
 
 <h2>Change password</h2>
+<p class="muted">This also signs out all your connected apps; you then reconnect them with the new password.</p>
 <?php if ($error): ?><div class="alert err"><?= $e($error) ?></div><?php endif ?>
 <form method="post">
   <?= $ui->csrf() ?><input type="hidden" name="action" value="password">

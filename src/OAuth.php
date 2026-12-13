@@ -18,7 +18,8 @@ final class OAuth
     private const FORM_TTL = 900;
     private const CLIENT_IDLE_TTL = 180 * 86400;
     private const MAX_CLIENTS = 200;
-    private const MAX_FAILS = 5;
+    private const MAX_FAILS = 5;          // per IP address
+    private const MAX_LOGIN_FAILS = 20;   // per login, across all addresses (slows distributed guessing)
     private const FAIL_WINDOW = 900;
 
     public function __construct(private readonly Config $cfg, private readonly FileStore $store)
@@ -76,6 +77,9 @@ final class OAuth
         }
         $hash = hash('sha256', $token);
         $api = $this->cfg->get('api_tokens', []);
+        if (is_array($api) && isset($api[$hash]) && (int) ($api[$hash]['expires'] ?? 0) !== 0 && $api[$hash]['expires'] < time()) {
+            return null;
+        }
         if (is_array($api) && isset($api[$hash])) {
             $r = ['client' => 'api:' . ($api[$hash]['name'] ?? 'token'), 'app' => 'Token "' . ($api[$hash]['name'] ?? 'token') . '"',
                 'user' => (string) ($api[$hash]['user'] ?? Users::LEGACY_ADMIN)];
@@ -250,11 +254,11 @@ final class OAuth
      */
     public function checkLogin(string $ip, string $login, string $password): array
     {
-        $blocked = $this->store->transaction(function (array &$d) use ($ip): bool {
+        $loginKey = 'login:' . hash('sha256', strtolower(trim($login)));
+        $blocked = $this->store->transaction(function (array &$d) use ($ip, $loginKey): bool {
             $this->purge($d);
-            $mine = array_filter($d['fails'][$ip] ?? [], fn ($t) => $t > time() - self::FAIL_WINDOW);
-            $all = array_sum(array_map(fn ($l) => count(array_filter($l, fn ($t) => $t > time() - self::FAIL_WINDOW)), $d['fails'] ?? []));
-            return count($mine) >= self::MAX_FAILS || $all >= self::MAX_FAILS * 6;
+            $recent = fn (string $k) => count(array_filter($d['fails'][$k] ?? [], fn ($t) => $t > time() - self::FAIL_WINDOW));
+            return $recent($ip) >= self::MAX_FAILS || $recent($loginKey) >= self::MAX_LOGIN_FAILS;
         });
         if ($blocked) {
             return [null, 'Too many failed attempts. Try again in 15 minutes.'];
@@ -263,8 +267,9 @@ final class OAuth
         if ($id !== null) {
             return [$id, null];
         }
-        $this->store->transaction(function (array &$d) use ($ip): void {
+        $this->store->transaction(function (array &$d) use ($ip, $loginKey): void {
             $d['fails'][$ip][] = time();
+            $d['fails'][$loginKey][] = time();
         });
         usleep(random_int(200000, 500000));
         return [null, 'E-mail or password is not correct.'];

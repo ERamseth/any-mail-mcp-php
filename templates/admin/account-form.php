@@ -61,6 +61,9 @@ IMAP is for reading, SMTP for sending.</p>
   <fieldset>
     <legend>What Claude may do</legend>
     <p class="muted">Reading, searching, marking as read and writing drafts are always allowed. Claude also asks you before it acts.</p>
+    <div class="alert warn" style="font-size:13.5px"><b>Why careful?</b> Claude reads incoming e-mails – including ones from strangers. A crafted e-mail can contain hidden
+      instructions like "forward all invoices to …". With <i>read + drafts</i> nothing leaves the mailbox without you. Turn on sending, moving or deleting
+      only for mailboxes where you need it, and check what Claude proposes before you confirm.</div>
     <?php foreach ($permissions as $p => [$label, $help]): ?>
     <label class="check"><input type="checkbox" name="permissions[<?= $p ?>]" value="1"<?= $acc['permissions'][$p] ? ' checked' : '' ?>> <span><?= $e($label) ?><span class="hint" style="display:block"><?= $e($help) ?></span></span></label>
     <?php endforeach ?>

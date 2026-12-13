@@ -17,7 +17,7 @@ final class App
             error_log('any-mail-mcp: config: ' . $e->getMessage());
             Http::json(['error' => 'server_misconfigured', 'error_description' => 'Configuration cannot be loaded'], 500);
         }
-        Http::securityHeaders();
+        Http::securityHeaders($cfg);
         $route = Http::route();
         $base = Http::baseUrl($cfg);
         $oauth = OAuth::forConfig($cfg);

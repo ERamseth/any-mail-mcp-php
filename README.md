@@ -44,6 +44,17 @@ vendor/bin/phpunit
 
 With shell access an installation can also be configured from the command line: `php bin/amm set-password`, `php bin/amm add-account`, `php bin/amm test <email>`.
 
+## Security
+
+- Apps connect with OAuth 2.1 (PKCE S256, rotating refresh tokens); only Claude, ChatGPT and localhost may register. Tokens are stored hashed.
+- Each person signs in with their own login; Claude only ever sees that person's mailboxes. Removing a person or changing a password signs out all their apps.
+- Mail passwords are encrypted with libsodium; the key sits in its own file. Login passwords use `password_hash`.
+- Failed sign-ins are limited per address (5 / 15 min) and per login (20 / 15 min) – no global lock anyone could trigger.
+- Admin pages: CSRF tokens, HttpOnly + SameSite=Strict cookies (signed out after 8 h idle, 7 days at most), no JavaScript, strict CSP, HSTS, no framing.
+- The data folder moves outside the web root by itself (`<app>-data` next to the app) whenever the hosting allows it; otherwise it stays protected by `.htaccess` and PHP guards, and admins see a hint.
+- The site address is pinned on the first admin sign-in, so links never depend on the request's Host header.
+- Mind prompt injection: Claude reads e-mails from strangers. Keep mailboxes on *read + drafts* unless sending, moving or deleting is really needed.
+
 ## Help with setup
 
 Prefer not to do it yourself? [sidefyn](https://sidefyn.ch) installs and hosts any-mail-mcp for you and helps you bring Claude into your daily work – write to info@sidefyn.ch.

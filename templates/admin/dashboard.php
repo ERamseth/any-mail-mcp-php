@@ -9,6 +9,15 @@ $ago = function (?int $t): string {
 $perm = fn (array $a) => implode(', ', array_keys(array_filter($a['permissions']))) ?: 'read + drafts only';
 $q = fn (string $email) => rawurlencode($email);
 ?>
+<?php if (!empty($otherAddress)): ?>
+  <form method="post" class="alert warn"><?= $ui->csrf() ?>This site is set up for <b><?= $e($ui->base) ?></b>, but you opened it as <b><?= $e($otherAddress) ?></b>.
+    If the address changed for good: <button class="small" name="action" value="use_address">Use <?= $e($otherAddress) ?></button></form>
+<?php endif ?>
+<?php if (!empty($dataInWebRoot)): ?>
+  <div class="alert warn">Your data folder is inside the website folder. It is protected, but safer outside: the app moves it there by itself as soon as it may
+    create the folder <code><?= $e(basename($ui->cfg->appDir)) ?>-data</code> next to the app folder. Your hosting does not allow that yet – ask your host,
+    or create that folder yourself and move the contents of <code>data/</code> into it.</div>
+<?php endif ?>
 <?php if (($ui->user()['login'] ?? '') === AnyMailMcp\Users::LEGACY_ADMIN): ?>
   <div class="alert warn">New: team accounts. You now sign in with the login <b>admin</b> – please <a href="<?= $e($ui->url('/admin/profile')) ?>">set your e-mail address as login</a>.</div>
 <?php endif ?>

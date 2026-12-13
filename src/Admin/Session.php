@@ -14,7 +14,8 @@ use AnyMailMcp\Http;
 final class Session
 {
     public const COOKIE = 'amm_admin';
-    private const TTL = 8 * 3600;
+    private const TTL = 8 * 3600;            // idle timeout
+    private const MAX_AGE = 7 * 86400;       // signed out after 7 days at the latest
 
     private ?string $id = null;
     private ?array $record = null;
@@ -44,7 +45,7 @@ final class Session
         }
         $rec = $this->store->transaction(function (array &$d) use ($id): ?array {
             foreach ($d['sessions'] ?? [] as $k => $s) {
-                if ($s['exp'] < time()) {
+                if ($s['exp'] < time() || ($s['started'] ?? time()) < time() - self::MAX_AGE) {
                     unset($d['sessions'][$k]);
                 }
             }
@@ -52,7 +53,7 @@ final class Session
             if (!isset($d['sessions'][$key])) {
                 return null;
             }
-            $d['sessions'][$key]['exp'] = time() + self::TTL;
+            $d['sessions'][$key]['exp'] = min(time() + self::TTL, ($d['sessions'][$key]['started'] ?? time()) + self::MAX_AGE);
             return $d['sessions'][$key];
         });
         if ($rec === null) {
@@ -66,7 +67,7 @@ final class Session
     public function start(string $user): void
     {
         $id = bin2hex(random_bytes(32));
-        $rec = ['exp' => time() + self::TTL, 'user' => $user, 'csrf' => bin2hex(random_bytes(32)), 'flash' => []];
+        $rec = ['exp' => time() + self::TTL, 'started' => time(), 'user' => $user, 'csrf' => bin2hex(random_bytes(32)), 'flash' => []];
         $this->store->transaction(function (array &$d) use ($id, $rec): void {
             $d['sessions'][hash('sha256', $id)] = $rec;
         });
