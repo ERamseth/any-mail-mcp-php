@@ -107,6 +107,16 @@ final class HttpFlowTest extends TestCase
         $this->assertTrue($err['isError']);
         $this->assertStringContainsString('Unknown account', $err['content'][0]['text']);
 
+        // Every call lands in the activity log with the app name; list_accounts is not logged.
+        [, , $body] = $this->rpc($tok['access_token'], 'tools/call', ['name' => 'list_messages', 'arguments' => ['account' => 'alice@example.test', 'unseen' => true]]);
+        $this->assertArrayNotHasKey('isError', json_decode($body, true)['result']);
+        $log = (new \AnyMailMcp\ActivityLog(self::$dataDir))->recent();
+        $this->assertCount(2, $log);
+        $this->assertSame(['list_messages', 'alice@example.test', 'INBOX · unread', null],
+            [$log[0]['tool'], $log[0]['account'], $log[0]['details'], $log[0]['error']]);
+        $this->assertStringContainsString('Unknown account', (string) $log[1]['error']);
+        $this->assertNotSame('', $log[0]['app']);
+
         // Refresh tokens rotate
         $refresh = ['grant_type' => 'refresh_token', 'refresh_token' => $tok['refresh_token'], 'client_id' => $clientId];
         [$st, , $body] = $this->http('POST', '/oauth/token', $refresh);

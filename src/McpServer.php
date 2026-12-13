@@ -11,7 +11,8 @@ final class McpServer
     public const VERSION = '0.1.0';
     private const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
-    public function __construct(private readonly Tools $tools)
+    /** @param string $app name of the connected app, for the activity log */
+    public function __construct(private readonly Tools $tools, private readonly ?ActivityLog $log = null, private readonly string $app = '')
     {
     }
 
@@ -75,11 +76,14 @@ final class McpServer
         try {
             $r = $this->tools->call($name, $args);
         } catch (UserError $e) {
+            $this->logCall($name, $args, null, $e->getMessage());
             return self::toolError($e->getMessage());
         } catch (Throwable $e) {
             error_log('any-mail-mcp: ' . $name . ': ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+            $this->logCall($name, $args, null, self::short($e));
             return self::toolError('Internal error while running ' . $name . ' (' . self::short($e) . ')');
         }
+        $this->logCall($name, $args, $r, array_key_exists('sent', $r) && $r['sent'] !== true ? (string) ($r['error'] ?? 'not sent') : null);
         $content = [];
         if (isset($r['image_data'])) {
             $content[] = ['type' => 'image', 'data' => $r['image_data'], 'mimeType' => $r['image_mime']];
@@ -92,6 +96,19 @@ final class McpServer
             $out['isError'] = true;
         }
         return $out;
+    }
+
+    private function logCall(string $name, array $args, ?array $result, ?string $error): void
+    {
+        if ($this->log === null || $name === 'list_accounts') {
+            return;
+        }
+        try {
+            $account = is_string($args['account'] ?? null) ? strtolower(trim($args['account'])) : null;
+            $this->log->add($this->app, $name, $account, ActivityLog::describe($name, $args, $result), $error);
+        } catch (Throwable $e) {
+            error_log('any-mail-mcp: activity log: ' . $e->getMessage()); // never fail a tool call because of the log
+        }
     }
 
     private static function short(Throwable $e): string

@@ -1,7 +1,7 @@
 <?php
 /**
  * @var array $acc normalized account @var bool $isNew @var list<array{0: string, 1: string}> $notice
- * @var list<string> $languages @var string $action @var bool $sameSmtpPassword @var list<array> $hints @var bool $failed
+ * @var list<array> $activity @var list<string> $languages @var string $action @var bool $sameSmtpPassword @var list<array> $hints @var bool $failed
  * @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view
  */
 $labels = ['en' => 'English', 'de' => 'Deutsch'];
@@ -13,7 +13,13 @@ $permissions = [
     'folders' => ['Manage folders', 'Create, rename and delete folders.'],
 ];
 ?>
-<?php if ($isNew): ?><?= $view('partials/steps', ['current' => 2]) ?><?php endif ?>
+<?php if ($isNew): ?><?= $view('partials/steps', ['current' => 2]) ?><?php else: ?>
+<div class="mb-links tabs">
+  <b>Settings</b>
+  <a href="<?= $e($ui->url('/admin/signature?email=' . rawurlencode($acc['email']))) ?>">Signature</a>
+  <a href="<?= $e($ui->url('/admin/activity?account=' . rawurlencode($acc['email']))) ?>">Activity</a>
+</div>
+<?php endif ?>
 <?php foreach ($notice as [$kind, $msg]): ?><div class="alert <?= $e($kind) ?>"><?= $e($msg) ?></div><?php endforeach ?>
 <?php foreach ($hints as $h): ?>
 <div class="alert warn"><b><?= $e($h['provider']) ?>:</b> <?= $e($h['hint']) ?>
@@ -75,6 +81,9 @@ IMAP is for reading, SMTP for sending.</p>
 <?= $view('partials/help-card', ['base' => $ui->base, 'context' => 'The connection does not work yet? Common causes: a missing app password, IMAP switched off at the provider, or a typo in the server name.']) ?>
 <?php endif ?>
 <?php if (!$isNew): ?>
+<h2>Recent activity</h2>
+<?= $view('partials/activity-table', ['entries' => $activity, 'showAccount' => false]) ?>
+<?php if ($activity !== []): ?><p><a href="<?= $e($ui->url('/admin/activity?account=' . rawurlencode($acc['email']))) ?>">Show all activity of this mailbox →</a></p><?php endif ?>
 <form method="post" action="<?= $e($action) ?>" class="danger">
   <?= $ui->csrf() ?>
   <button class="danger" name="action" value="remove">Remove this mailbox</button>

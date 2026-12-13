@@ -3,7 +3,10 @@ declare(strict_types=1);
 
 namespace AnyMailMcp\Admin;
 
+use AnyMailMcp\ActivityLog;
 use AnyMailMcp\Config;
+use AnyMailMcp\Crypto;
+use AnyMailMcp\MailboxStatus;
 use AnyMailMcp\Http;
 use AnyMailMcp\OAuth;
 use AnyMailMcp\Setup\ProviderHints;
@@ -35,6 +38,8 @@ final class Admin
         match ($route) {
             '/admin', '/admin/' => self::dashboard($ui),
             '/admin/account' => (new Accounts($ui))->handle(),
+            '/admin/signature' => (new Signatures($ui))->handle(),
+            '/admin/activity' => self::activity($ui),
             '/admin/connections' => (new Connections($ui))->handle(),
             '/admin/password' => self::password($ui),
             '/admin/logout' => self::logout($ui),
@@ -69,10 +74,30 @@ final class Admin
 
     private static function dashboard(Ui $ui): never
     {
+        $status = new MailboxStatus($ui->cfg, new Crypto($ui->cfg->dataDir));
+        if ($ui->isPost() && $ui->post('action') === 'check') {
+            $status->checkAll();
+            $ui->session->flash('ok', 'All mailboxes checked.');
+            $ui->redirect('/admin');
+        }
+        $status->checkAll(onlyMissing: true); // first visit after adding a mailbox
         $ui->page('Overview', 'dashboard', [
             'mcpUrl' => $ui->url('/mcp'),
             'accounts' => $ui->cfg->accounts(),
+            'status' => $status->all(),
+            'lastUse' => (new ActivityLog($ui->cfg->dataDir))->lastUse(),
             'connected' => $ui->oauth->clients() !== [] || $ui->cfg->get('api_tokens', []) !== [],
+        ]);
+    }
+
+    private static function activity(Ui $ui): never
+    {
+        $accounts = $ui->cfg->accounts();
+        $account = isset($_GET['account']) && isset($accounts[(string) $_GET['account']]) ? (string) $_GET['account'] : null;
+        $changes = ($_GET['changes'] ?? '') === '1';
+        $ui->page('Activity', 'activity', [
+            'entries' => (new ActivityLog($ui->cfg->dataDir))->recent($account, $changes, 300),
+            'accounts' => array_keys($accounts), 'account' => $account, 'changes' => $changes,
         ]);
     }
 

@@ -32,8 +32,8 @@
   <rect x="520" y="50" width="180" height="110" rx="12" fill="#fff" stroke="#dde4ea" stroke-width="2"/>
   <rect x="540" y="72" width="36" height="26" rx="4" fill="none" stroke="#294053" stroke-width="2.5"/>
   <path d="M540 74l18 13 18-13" fill="none" stroke="#294053" stroke-width="2.5"/>
-  <text x="588" y="84" font-size="15" font-weight="700" fill="#294053">Your mailbox</text>
-  <text x="588" y="102" font-size="12" fill="#6b7a88">your domain</text>
+  <text x="588" y="84" font-size="15" font-weight="700" fill="#294053">Your mailboxes</text>
+  <text x="588" y="102" font-size="12" fill="#6b7a88">info@ · support@ · you@</text>
   <text x="610" y="137" font-size="12" text-anchor="middle" fill="#294053">read · search · draft · send</text>
   <text x="360" y="212" font-size="12" text-anchor="middle" fill="#6b7a88">Your mail stays on your mail server. any-mail-mcp only passes on what the AI asks for, when it asks.</text>
 </svg>

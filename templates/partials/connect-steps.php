@@ -46,7 +46,7 @@
 <h3>Try it</h3>
 <ul class="examples">
   <li>"What are my unread e-mails from today? Summarize them."</li>
-  <li>"Which customer enquiries from this week have I not answered yet?"</li>
+  <li>"Which customer enquiries in info@ and support@ from this week have not been answered yet?"</li>
   <li>"Draft a friendly reply to the latest e-mail from Anna – don't send it."</li>
 </ul>
 <p class="muted">Drafts appear in your Drafts folder, so you can check them in your normal mail app before sending.</p>

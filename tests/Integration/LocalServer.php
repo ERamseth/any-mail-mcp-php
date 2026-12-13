@@ -31,6 +31,24 @@ final class LocalServer
         proc_close($this->proc);
     }
 
+    /**
+     * multipart/form-data POST, like a browser form with file inputs.
+     * @param array<string, string> $fields @param array<string, string> $files field name => local file path
+     */
+    public function upload(string $path, array $fields, array $files): array
+    {
+        $b = '----amm' . bin2hex(random_bytes(8));
+        $body = '';
+        foreach ($fields as $k => $v) {
+            $body .= "--$b\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n";
+        }
+        foreach ($files as $k => $file) {
+            $body .= "--$b\r\nContent-Disposition: form-data; name=\"$k\"; filename=\"" . basename($file) . "\"\r\n"
+                . "Content-Type: application/octet-stream\r\n\r\n" . file_get_contents($file) . "\r\n";
+        }
+        return $this->request('POST', $path, $body . "--$b--\r\n", ['Content-Type: multipart/form-data; boundary=' . $b]);
+    }
+
     /** @return array{0: int, 1: array<string,string>, 2: string} status, headers (lower-case keys), body */
     public function request(string $method, string $path, array|string|null $body = null, array $headers = []): array
     {

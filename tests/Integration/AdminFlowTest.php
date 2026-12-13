@@ -102,6 +102,28 @@ final class AdminFlowTest extends TestCase
         $this->assertStringContainsString('alice@example.test', $html);
         $this->assertStringContainsString('Last step: connect Claude', $html, 'onboarding until an app is connected');
         $this->assertStringContainsString('/mcp', $html);
+        $this->assertStringContainsString('Your mailboxes', $html);
+        $this->assertStringContainsString('Add another mailbox', $html);
+        $this->assertStringContainsString('dot ok', $html, 'status checked after saving');
+        $this->assertMatchesRegularExpression('~\d+ unread~', $html);
+
+        // Signature editor: text plus a logo builds an HTML signature that uses cid:logo.
+        $png = sys_get_temp_dir() . '/amm-logo-' . bin2hex(random_bytes(3)) . '.png';
+        $img = imagecreatetruecolor(60, 20);
+        imagepng($img, $png);
+        [$st, $h] = $this->server->upload('/admin/signature?email=alice%40example.test',
+            ['csrf' => $csrf, 'text' => "Alice\nExample Ltd", 'html' => '', 'images_mode' => 'link'], ['logo' => $png]);
+        @unlink($png);
+        $this->assertSame(302, $st);
+        [, , $html] = $this->http('GET', '/admin/signature?email=alice%40example.test');
+        $this->assertStringContainsString('Signature saved', $html);
+        $this->assertStringContainsString('Example Ltd', $html);
+        $this->assertMatchesRegularExpression('~/signature-assets/alice-example-test-logo-[a-f0-9]{8}\.png~', $html, 'preview shows the uploaded logo');
+        $this->assertStringContainsString('cid:logo', $this->config());
+
+        [$st, , $html] = $this->http('GET', '/admin/activity');
+        $this->assertSame(200, $st);
+        $this->assertStringContainsString('Nothing yet', $html);
 
         // Every signed-in POST needs the CSRF token.
         $this->assertSame(400, $this->http('POST', '/admin/account?email=alice%40example.test', ['action' => 'remove'])[0]);

@@ -19,7 +19,8 @@ afterwards Claude can read, search and draft e-mails for you – only in the mai
   <li>Open the subdomain in your browser within one hour. The setup checks the server and asks for an <b>admin password</b>.</li>
 </ol>
 
-<h2>2. Add a mailbox</h2>
+<h2>2. Add your mailboxes</h2>
+<p>Add as many as you like – e.g. <code>info@</code>, <code>support@</code> and your personal address. Claude sees all of them through one connection and picks the right one; permissions and signature are set per mailbox. Under <b>Activity</b> you see everything the AI did.</p>
 <p>Enter the address and password; the server settings are found automatically. Then choose what Claude may do –
 without the <b>send</b> permission Claude only writes drafts, which you send yourself.</p>
 <h3>Mail on your own domain</h3>

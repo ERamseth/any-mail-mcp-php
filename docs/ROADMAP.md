@@ -43,3 +43,5 @@ Origin: private single-installation server (v1.4). This repo is a fresh, generic
 
 ## Phase 5 – Migrate sidefyn's own installation
 - [ ] mail-mcp.sidefyn.ch runs the public release; private repo keeps only deployment + data
+
+- Done: activity log (/admin/activity, per mailbox), mailbox status with unread counts on the overview, signature editor with logo upload.

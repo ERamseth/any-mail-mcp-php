@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace AnyMailMcp\Admin;
 
 use AnyMailMcp\Account;
+use AnyMailMcp\ActivityLog;
+use AnyMailMcp\MailboxStatus;
 use AnyMailMcp\Crypto;
 use AnyMailMcp\I18n;
 use AnyMailMcp\Mail\Imap;
@@ -47,7 +49,7 @@ final class Accounts
         }
         match ($action) {
             'save' => $this->save($stored),
-            'test' => $this->showForm($stored, false, $this->connectionTest($stored)[1]),
+            'test' => $this->test($stored),
             'remove' => $this->remove($email),
             default => $this->edit($stored),
         };
@@ -110,6 +112,7 @@ final class Accounts
                 array_unshift($notice, ['err', 'The connection test failed. Fix the settings, or tick "Save anyway".']);
             } else {
                 $this->persist($acc);
+                (new MailboxStatus($this->ui->cfg, $this->crypto))->check($acc);
                 $this->ui->session->set(self::DRAFT, null);
                 $this->ui->session->flash('ok', 'Saved ' . $acc['email'] . '.');
                 $this->ui->redirect('/admin/account?email=' . rawurlencode($acc['email']));
@@ -118,6 +121,13 @@ final class Accounts
         // Keep what was typed (incl. a new password) for the next attempt.
         $this->ui->session->set(self::DRAFT, $acc);
         $this->showForm($acc, $stored === null, $notice, ProviderHints::for($acc['email'], $acc['imap']['host'], $acc['smtp']['host']));
+    }
+
+    private function test(array $stored): never
+    {
+        [, $notice] = $this->connectionTest($stored);
+        (new MailboxStatus($this->ui->cfg, $this->crypto))->check($stored);
+        $this->showForm($stored, false, $notice);
     }
 
     private function remove(string $email): never
@@ -228,6 +238,7 @@ final class Accounts
         $this->ui->page(($isNew ? 'Add ' : '') . $acc['email'], 'account-form', [
             'acc' => $acc, 'isNew' => $isNew, 'notice' => $notice, 'languages' => I18n::LANGUAGES,
             'hints' => $hints, 'failed' => $failed,
+            'activity' => $isNew ? [] : (new ActivityLog($this->ui->cfg->dataDir))->recent($acc['email'], false, 8),
             'action' => $this->ui->url('/admin/account' . ($isNew ? '' : '?email=' . rawurlencode($acc['email']))),
             'sameSmtpPassword' => $acc['smtp']['password'] === $acc['imap']['password'],
         ], $failed && $this->ui->post('action') === 'save' ? 400 : 200);

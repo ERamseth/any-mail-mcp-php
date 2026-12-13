@@ -71,7 +71,8 @@ final class App
             header('Allow: POST');
             Http::json(['error' => 'method_not_allowed'], 405);
         }
-        if ($oauth->authenticate(Http::bearerToken()) === null) {
+        $who = $oauth->authenticate(Http::bearerToken());
+        if ($who === null) {
             Http::json(['error' => 'invalid_token', 'error_description' => 'Authorization required'], 401, [$oauth->challengeHeader($base)]);
         }
         $raw = file_get_contents('php://input', false, null, 0, 40_000_000);
@@ -82,7 +83,8 @@ final class App
         }
         @set_time_limit(120);
         $crypto = new Crypto($cfg->dataDir);
-        $response = (new McpServer(Tools::create($cfg, $crypto, $base)))->handle($payload);
+        $app = str_starts_with($who, 'api:') ? 'Token "' . substr($who, 4) . '"' : ($oauth->clients()[$who]['name'] ?? 'App');
+        $response = (new McpServer(Tools::create($cfg, $crypto, $base), new ActivityLog($cfg->dataDir), $app))->handle($payload);
         if ($response === null) {
             http_response_code(202);
             exit;

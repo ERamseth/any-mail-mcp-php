@@ -7,7 +7,8 @@ $labels = ['en' => 'English', 'de' => 'Deutsch'];
     <li>The <b>e-mail address</b> you want Claude to use.</li>
     <li>Its normal <b>mailbox password</b>.</li>
   </ol>
-  The server settings (IMAP and SMTP) are looked up automatically. You can check them in the next step.</div>
+  The server settings (IMAP and SMTP) are looked up automatically. You can check them in the next step.<br>
+  <b>More mailboxes?</b> Add them one after the other – each gets its own permissions and signature.</div>
 <details open>
   <summary>Mail on your own domain (Plesk, cPanel, DirectAdmin, own server …)</summary>
   <?= $view('partials/hosting-tips') ?>
