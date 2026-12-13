@@ -61,6 +61,16 @@ button.small{padding:5px 10px;font-size:13px}
 .mailbox.add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border-style:dashed;color:var(--accent);text-decoration:none;min-height:120px}
 .mailbox.add span{font-size:26px;line-height:1}
 .err-text{color:var(--danger);font-size:13px;margin-top:4px}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 20px}
+.tile{border:1px solid var(--line);border-radius:10px;padding:12px}.tile b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.tile b small{font-size:14px;color:var(--muted);font-weight:400}
+.tile span{color:var(--muted);font-size:13px}.tile.warn b{color:var(--danger)}
+svg.chart{width:100%;height:auto;display:block;margin:6px 0}svg.chart .bar{fill:var(--accent)}svg.chart .hit{fill:transparent}svg.chart .col:hover .bar{fill:var(--accent-strong);opacity:.8}
+svg.chart .col:hover .hit{fill:var(--line);opacity:.35}svg.chart .grid{stroke:var(--line);stroke-dasharray:2 3}svg.chart .base{stroke:var(--muted);stroke-width:1}
+svg.chart .axis{fill:var(--muted);font-size:11px}
+table.stats td,table.stats th,table.log th{font-size:13.5px;text-align:left;padding:7px 6px}table.stats th.num,table.stats td.num,table.log th.num,th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tiles+.info{margin-top:0}table.stats.narrow{max-width:460px}@media(max-width:560px){.tiles{grid-template-columns:repeat(2,1fr)}}
+.meter{height:4px;background:var(--line);border-radius:2px;margin-top:5px;max-width:240px}.meter i{display:block;height:4px;background:var(--accent);border-radius:2px}
+details.small-details summary{font-size:13px;color:var(--muted);cursor:pointer}
 table.log td{font-size:13.5px}.nowrap{white-space:nowrap}tr.failed td{background:rgba(198,40,40,.05)}b.strong{color:var(--danger)}
 .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}.filters select{width:auto;margin:0}.filters label.check{margin:0}
 textarea{width:100%;min-height:120px;font:13px/1.45 ui-monospace,Menlo,monospace;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--fg);box-sizing:border-box}

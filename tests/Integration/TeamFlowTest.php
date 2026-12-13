@@ -100,6 +100,13 @@ final class TeamFlowTest extends TestCase
         $ben = $users->get($users->idByLogin('ben@example.test'));
         $this->assertSame("Ben\nSupport team", (new MailService($cfg, new Crypto($this->dataDir), $ben))->account('bob@example.test')['signature']['text']);
 
+        // Statistics: Ben sees only his own numbers.
+        [$st, , $html] = $this->http('GET', '/admin/stats');
+        $this->assertSame(200, $st);
+        $this->assertStringContainsString('days with use', $html);
+        $this->assertStringNotContainsString('Who uses it', $html);
+        $this->assertStringContainsString('bob@example.test', $html);
+
         // The admin removes Ben: his connection stops working at once.
         $this->server->cookies = [];
         $this->http('POST', '/admin/login', ['login' => 'admin', 'password' => 'correct horse battery']);
@@ -108,6 +115,12 @@ final class TeamFlowTest extends TestCase
         $this->assertSame(401, $this->rpc($token, 'tools/list')[0]);
         [, , $html] = $this->http('GET', '/admin/activity');
         $this->assertStringContainsString('Ben via Claude', $html, 'the activity of removed people keeps their name');
+        [, , $html] = $this->http('GET', '/admin/stats?days=7');
+        $this->assertStringContainsString('Who uses it', $html);
+        $this->assertStringContainsString('Ben', $html, 'removed people keep their name in the statistics');
+        $this->assertStringContainsString('Not used in this period: Admin', $html);
+        $this->assertSame(1, preg_match('~<b>(\d+)</b><span>actions by AI~', $html, $m));
+        $this->assertGreaterThanOrEqual(1, (int) $m[1]);
     }
 
     /** OAuth dance as Claude would do it; returns an access token. */

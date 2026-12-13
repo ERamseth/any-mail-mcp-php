@@ -8,7 +8,7 @@ use Throwable;
 /** MCP over Streamable HTTP (stateless, JSON responses, no SSE). */
 final class McpServer
 {
-    public const VERSION = '0.2.0';
+    public const VERSION = '0.3.0';
     private const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
     /** @param string $app name of the connected app, for the activity log */
@@ -111,7 +111,8 @@ final class McpServer
         }
         try {
             $account = is_string($args['account'] ?? null) ? strtolower(trim($args['account'])) : null;
-            $this->log->add($this->app, $name, $account, ActivityLog::describe($name, $args, $result), $error, $this->user, $this->userName);
+            $this->log->add($this->app, $name, $account, ActivityLog::describe($name, $args, $result), $error, $this->user, $this->userName,
+                ($result['sent'] ?? null) === true);
         } catch (Throwable $e) {
             error_log('any-mail-mcp: activity log: ' . $e->getMessage()); // never fail a tool call because of the log
         }

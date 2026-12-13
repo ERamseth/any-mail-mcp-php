@@ -2,6 +2,7 @@
 <nav>
   <a href="<?= $e($ui->url('/admin')) ?>">Overview</a>
   <a href="<?= $e($ui->url('/admin/activity')) ?>">Activity</a>
+  <a href="<?= $e($ui->url('/admin/stats')) ?>">Statistics</a>
   <a href="<?= $e($ui->url('/admin/connections')) ?>">Connections</a>
   <?php if ($ui->isAdmin()): ?><a href="<?= $e($ui->url('/admin/users')) ?>">People</a><?php endif ?>
   <a href="<?= $e($ui->url('/admin/profile')) ?>"><?= $e($u['name'] ?? 'Profile') ?></a>

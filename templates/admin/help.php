@@ -43,7 +43,7 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
   <li><b>Admins</b> manage mailboxes, people and settings – and can use mailboxes like everyone else.</li>
   <li><b>Users</b> see their mailboxes, their activity and their connections; they never see mailbox passwords.</li>
   <li>Everyone can set a <b>personal signature</b> per mailbox (e.g. their own name under support@); otherwise the mailbox signature is used.</li>
-  <li>Removing a person signs them out of all apps at once. The activity log shows who did what.</li>
+  <li>Removing a person signs them out of all apps at once. <b>Activity</b> shows who did what, <b>Statistics</b> how much each person, app and mailbox is used.</li>
 </ul>
 
 <h2>Safety</h2>

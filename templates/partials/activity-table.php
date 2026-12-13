@@ -1,12 +1,6 @@
 <?php /** @var list<array> $entries @var bool $showAccount @var array<string, string> $names person names to show (empty: don't) @var Closure $e */
 $names ??= [];
-$labels = [
-    'list_folders' => 'Listed folders', 'list_messages' => 'Searched', 'read_message' => 'Read', 'get_thread' => 'Read conversation',
-    'get_attachment' => 'Opened attachment', 'set_flags' => 'Marked', 'move_messages' => 'Moved', 'delete_messages' => 'Deleted',
-    'save_draft' => 'Saved draft', 'send_draft' => 'Sent draft', 'send_message' => 'Sent', 'reply_message' => 'Replied',
-    'forward_message' => 'Forwarded', 'respond_invite' => 'Answered invitation', 'create_folder' => 'Created folder',
-    'rename_folder' => 'Renamed folder', 'delete_folder' => 'Deleted folder',
-];
+$labels = AnyMailMcp\ActivityLog::LABELS;
 $strong = ['send_message', 'send_draft', 'delete_messages', 'delete_folder'];
 ?>
 <?php if ($entries === []): ?>

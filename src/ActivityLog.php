@@ -11,17 +11,26 @@ final class ActivityLog
 {
     private const MAX = 2000;
     private const KEEP_SECONDS = 90 * 86400;
+    public const LABELS = [
+        'list_folders' => 'Listed folders', 'list_messages' => 'Searched', 'read_message' => 'Read', 'get_thread' => 'Read conversation',
+        'get_attachment' => 'Opened attachment', 'set_flags' => 'Marked', 'move_messages' => 'Moved', 'delete_messages' => 'Deleted',
+        'save_draft' => 'Saved draft', 'send_draft' => 'Sent draft', 'send_message' => 'Sent', 'reply_message' => 'Replied',
+        'forward_message' => 'Forwarded', 'respond_invite' => 'Answered invitation', 'create_folder' => 'Created folder',
+        'rename_folder' => 'Renamed folder', 'delete_folder' => 'Deleted folder',
+    ];
     public const READ_TOOLS = ['list_accounts', 'list_folders', 'list_messages', 'read_message', 'get_thread', 'get_attachment'];
 
     private readonly FileStore $store;
 
-    public function __construct(string $dataDir)
+    public function __construct(private readonly string $dataDir)
     {
         $this->store = new FileStore($dataDir . '/activity.php');
     }
 
-    public function add(string $app, string $tool, ?string $account, string $details, ?string $error, ?string $user = null, ?string $userName = null): void
+    /** Logs one tool call and counts it for the statistics (see Stats). */
+    public function add(string $app, string $tool, ?string $account, string $details, ?string $error, ?string $user = null, ?string $userName = null, bool $sent = false): void
     {
+        (new Stats($this->dataDir))->record($user, $userName, mb_substr($app, 0, 80), $account, $tool, $error !== null, $sent);
         $entry = ['t' => time(), 'user' => $user, 'name' => $userName, 'app' => mb_substr($app, 0, 80), 'tool' => $tool, 'account' => $account,
             'details' => mb_substr($details, 0, 300), 'error' => $error === null ? null : mb_substr($error, 0, 300)];
         $this->store->transaction(function (array &$d) use ($entry): void {

@@ -53,6 +53,7 @@ final class Admin
             '/admin/users' => (new People($ui))->handle(),
             '/admin/signature' => (new Signatures($ui))->handle(),
             '/admin/activity' => self::activity($ui),
+            '/admin/stats' => self::stats($ui),
             '/admin/connections' => (new Connections($ui))->handle(),
             '/admin/profile', '/admin/password' => self::profile($ui),
             '/admin/logout' => self::logout($ui),
@@ -163,6 +164,22 @@ final class Admin
             'entries' => $entries, 'showNames' => $ui->isAdmin() && (count($all) > 1 || $others),
             'accounts' => array_keys($accounts), 'account' => $account, 'changes' => $changes,
             'people' => $ui->isAdmin() && count($all) > 1 ? $names : [], 'person' => $person, 'names' => $names,
+        ]);
+    }
+
+    private static function stats(Ui $ui): never
+    {
+        $days = in_array((int) ($_GET['days'] ?? 30), [7, 30, 90, 365], true) ? (int) ($_GET['days'] ?? 30) : 30;
+        $all = $ui->users->all();
+        $person = $ui->isAdmin()
+            ? (isset($_GET['person']) && isset($all[(string) $_GET['person']]) ? (string) $_GET['person'] : null)
+            : $ui->userId();
+        $s = (new \AnyMailMcp\Stats($ui->cfg->dataDir))->summary($days, $person);
+        $ui->page('Statistics', 'stats', [
+            's' => $s, 'days' => $days, 'person' => $person,
+            'names' => array_map(fn ($u) => $u['name'], $all) + $s['names'],
+            'people' => $ui->isAdmin() && count($all) > 1 ? array_map(fn ($u) => $u['name'], $all) : [],
+            'peopleTotal' => count($all), 'mailboxesTotal' => count($ui->visibleAccounts()),
         ]);
     }
 
