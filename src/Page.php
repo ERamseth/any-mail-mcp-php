@@ -14,6 +14,6 @@ final class Page
     public static function render(string $title, string $body, bool $wide = false, string $nav = '', string $me = ''): string
     {
         return View::render('layout', ['title' => $title, 'body' => $body, 'wide' => $wide, 'nav' => $nav, 'me' => $me,
-            'logo' => Http::basePath() . '/assets/sidefyn.png', 'help' => Http::basePath() . '/help']);
+            'logo' => Http::basePath() . '/assets/sidefyn.png', 'help' => Http::basePath() . '/help', 'version' => $me !== '' ? McpServer::VERSION : null]);
     }
 }

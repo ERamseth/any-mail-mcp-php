@@ -58,6 +58,7 @@ final class Admin
             '/admin/connections' => (new Connections($ui))->handle(),
             '/admin/profile', '/admin/password' => self::profile($ui),
             '/admin/logout' => self::logout($ui),
+            '/admin/updates' => self::updates($ui),
             default => $ui->message('Not found', 'This page does not exist.', 404),
         };
     }
@@ -102,6 +103,29 @@ final class Admin
         }
         $ui->page('Welcome to any-mail-mcp', 'invite', ['user' => $user, 'error' => $error,
             'mailboxes' => $ui->users->mailboxesOf($user)], $error ? 400 : 200);
+    }
+
+    private static function updates(Ui $ui): never
+    {
+        $ui->requireAdmin();
+        if ($ui->isPost()) {
+            $check = new \AnyMailMcp\UpdateCheck($ui->cfg);
+            match ($ui->post('action')) {
+                'off' => $ui->cfg->set('update_check', false),
+                'on' => $ui->cfg->set('update_check', true),
+                default => null,
+            };
+            $ui->cfg->save();
+            if ($ui->post('action') !== 'off') {
+                $st = $check->checkNow();
+                $new = $check->available(false);
+                $ui->session->flash($st['error'] !== null ? 'warn' : 'ok', $st['error'] !== null ? 'Could not reach GitHub: ' . $st['error']
+                    : ($new !== null ? 'Version ' . $new['version'] . ' is available.' : 'You have the latest version.'));
+            } else {
+                $ui->session->flash('ok', 'This installation no longer checks for new versions.');
+            }
+        }
+        $ui->redirect('/help#updates');
     }
 
     private static function logout(Ui $ui): never

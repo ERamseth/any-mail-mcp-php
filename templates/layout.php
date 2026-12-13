@@ -72,7 +72,7 @@ ol.guide li,ul.examples li{margin:6px 0}ul.examples li{font-style:italic}
 ol.guide code.big{margin:6px 0}
 .section-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.section-head h2{margin-bottom:4px}
 .count{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:var(--bg);font-size:12px;vertical-align:middle}
-button.small{padding:5px 10px;font-size:13px}
+button.small{padding:5px 10px;font-size:13px}.inline-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 6px}
 .mailboxes{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin:12px 0 8px}
 .mailbox{border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:14px;min-width:0}
 .mb-head{display:flex;align-items:center;gap:8px}.mb-email{font-weight:700;overflow-wrap:anywhere;color:var(--fg);min-width:0}
@@ -128,7 +128,7 @@ footer img{height:16px;width:auto;display:block}
 </main>
 <footer>
   <a class="by" href="https://sidefyn.ch/?ref=any-mail-mcp" target="_blank" rel="noopener">open source by <picture><source srcset="<?= $e(str_replace('.png', '-dark.png', $logo)) ?>" media="(prefers-color-scheme: dark)"><img src="<?= $e($logo) ?>" alt="sidefyn" width="44" height="16"></picture></a>
-  · <a href="<?= $e($help) ?>">Guide &amp; help</a>
+  · <a href="<?= $e($help) ?>">Guide &amp; help</a><?php if (($version ?? null) !== null): ?> · <a href="<?= $e($help) ?>#updates">v<?= $e($version) ?></a><?php endif ?>
 </footer>
 </body>
 </html>

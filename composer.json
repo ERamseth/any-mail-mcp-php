@@ -3,6 +3,30 @@
     "description": "MCP server that gives Claude and ChatGPT access to any IMAP/SMTP mailbox. Pure PHP, runs on any web host.",
     "type": "project",
     "license": "MIT",
+    "keywords": [
+        "mcp",
+        "model-context-protocol",
+        "imap",
+        "smtp",
+        "email",
+        "claude",
+        "chatgpt",
+        "plesk",
+        "cpanel",
+        "self-hosted"
+    ],
+    "homepage": "https://github.com/dave2sidefyn/any-mail-mcp-php",
+    "authors": [
+        {
+            "name": "sidefyn GmbH",
+            "homepage": "https://sidefyn.ch"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/dave2sidefyn/any-mail-mcp-php/issues",
+        "source": "https://github.com/dave2sidefyn/any-mail-mcp-php",
+        "security": "https://github.com/dave2sidefyn/any-mail-mcp-php/security/policy"
+    },
     "require": {
         "php": ">=8.2",
         "ext-json": "*",
@@ -21,7 +45,20 @@
         "ext-zip": "Read DOCX/XLSX attachments",
         "ext-dom": "Read DOCX/XLSX attachments"
     },
-    "autoload": { "psr-4": { "AnyMailMcp\\": "src/" } },
-    "autoload-dev": { "psr-4": { "AnyMailMcp\\Tests\\": "tests/" } },
-    "config": { "platform": { "php": "8.2.0" }, "sort-packages": true }
+    "autoload": {
+        "psr-4": {
+            "AnyMailMcp\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "AnyMailMcp\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
+        "sort-packages": true
+    }
 }

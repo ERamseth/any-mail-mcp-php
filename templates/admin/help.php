@@ -66,4 +66,28 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
 <details><summary>ChatGPT has no "Add custom MCP server"</summary><p>Switch on Developer mode under Settings → Apps → Advanced settings, then reload. In company workspaces an admin may have to allow custom MCP servers.</p></details>
 <details><summary>Setup says "locked"</summary><p>Delete <code>admin.php</code> in the <code>data</code> folder with your hosting file manager and reload.</p></details>
 
+<h2 id="updates">Updating</h2>
+<ol>
+  <li>Download <code>any-mail-mcp.zip</code> from the <a href="https://github.com/<?= $e(\AnyMailMcp\UpdateCheck::REPO) ?>/releases/latest" target="_blank" rel="noopener">latest release</a>.</li>
+  <li>Upload it to the same place as the first time and extract it there – <b>replace existing files</b>.</li>
+  <li>Open the admin area once. Your mailboxes, people and connections stay: they live in the separate data folder, which the ZIP does not touch.</li>
+</ol>
+<p class="muted">Admins see a notice in the admin area when a new version is out. To be told by e-mail as well, click <i>Watch → Custom → Releases</i> on the <a href="https://github.com/<?= $e(\AnyMailMcp\UpdateCheck::REPO) ?>" target="_blank" rel="noopener">GitHub page</a>.</p>
+<?php if (isset($ui) && $ui->user() !== null && $ui->isAdmin()): $uc = new \AnyMailMcp\UpdateCheck($ui->cfg); $st = $uc->state(); $new = $uc->available(false); ?>
+<div class="info">
+  This installation: <b><?= $e(\AnyMailMcp\McpServer::VERSION) ?></b>.
+  <?php if (!$uc->enabled()): ?>Checking for new versions is off.
+  <?php elseif ($new !== null): ?><b>Version <?= $e($new['version']) ?> is available</b> – <a href="<?= $e($new['url']) ?>" target="_blank" rel="noopener">what's new</a>.
+  <?php elseif ($st['checked'] > 0): ?><?= $st['error'] !== null ? 'Last check failed (' . $e($st['error']) . ').' : 'Up to date.' ?> Checked <?= $e(date('Y-m-d H:i', $st['checked'])) ?>.
+  <?php endif ?>
+  <form method="post" action="<?= $e($ui->url('/admin/updates')) ?>" class="inline-actions"><?= $ui->csrf() ?>
+    <?php if ($uc->enabled()): ?><button class="secondary small" name="action" value="check">Check now</button>
+    <button class="secondary small" name="action" value="off">Stop checking</button>
+    <?php else: ?><button class="secondary small" name="action" value="on">Check for new versions</button><?php endif ?>
+  </form>
+  <span class="muted small">The check asks GitHub once a day for the latest release number, only while an admin uses the admin area. Nothing about this installation is sent.</span>
+</div>
+<?php endif ?>
+
 <?= $view('partials/help-card', ['base' => $base, 'context' => 'Rather not do it yourself?']) ?>
+

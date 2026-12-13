@@ -111,6 +111,14 @@ final class Ui
             $nav = View::render('admin/nav', ['ui' => $this]);
             $me = View::render('admin/me', ['ui' => $this]);
             $flash = View::render('admin/flash', ['flash' => $this->session->takeFlash()]);
+            if ($this->isAdmin() && !$this->isPost()) {
+                try {
+                    $new = (new \AnyMailMcp\UpdateCheck($this->cfg))->available();
+                    $flash = ($new !== null ? View::render('admin/update', ['ui' => $this, 'new' => $new]) : '') . $flash;
+                } catch (\Throwable) {
+                    // never break a page because of the update check
+                }
+            }
         }
         $body = $flash . View::render('admin/' . $template, $vars + ['ui' => $this]);
         Http::html(Page::render($title, $body, true, $nav, $me), $status);

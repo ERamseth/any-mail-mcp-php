@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/dave2sidefyn/any-mail-mcp-php/security/advisories/new
+    about: Please don't open a public issue for vulnerabilities.
+  - name: Let sidefyn set it up for you
+    url: https://sidefyn.ch/projekte/any-mail-mcp/?ref=github
+    about: Installation, hosting and help with bringing Claude into your daily work.

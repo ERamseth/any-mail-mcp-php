@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never paste passwords, tokens or the content of `config.php`.**
+        Security problems: please report them privately (see SECURITY.md), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: any-mail-mcp version
+      description: Shown at the bottom of the Guide page in the admin area.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: hosting
+    attributes:
+      label: Hosting and PHP version
+      placeholder: "Plesk 18, PHP 8.3, Apache + nginx"
+  - type: input
+    id: mail
+    attributes:
+      label: Mail server
+      placeholder: "Plesk (Dovecot/Postfix), cPanel, Mailcow, Microsoft 365 …"
+  - type: dropdown
+    id: app
+    attributes:
+      label: AI app
+      options: [Claude (web/desktop/mobile), Claude Code, ChatGPT, Other / not app-related]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages
+      description: From the admin area, the browser, or the PHP error log (lines starting with `any-mail-mcp:`). Remove e-mail addresses you don't want to share.
+      render: text

@@ -50,7 +50,9 @@ PHP 8.2+ with `openssl`, `mbstring`, `json`, `sodium`, `iconv`; optional `curl`,
 3. Open the site within one hour: it runs a server check, creates your admin account and helps you add your mailbox. Invite your team later under People.
 4. Copy the connector URL shown in the admin area into Claude (Settings → Connectors) or ChatGPT.
 
-**Update:** download the new ZIP and extract it over the old one (replace existing files). Your settings live in a separate data folder (`<app>-data` next to the app) and stay untouched.
+With shell access you can also run `composer create-project --no-dev dave2sidefyn/any-mail-mcp-php mail-ai` and point the document root at the new folder.
+
+**Update:** download the new ZIP and extract it over the old one (replace existing files). Your settings live in a separate data folder (`<app>-data` next to the app) and stay untouched. Admins see a notice in the admin area when a new release is out (the installation asks GitHub for the latest release number once a day; switch it off in the Guide under *Updating*, or for a whole server with `ANY_MAIL_MCP_NO_UPDATE_CHECK=1`). To get an e-mail as well, watch this repository's releases.
 
 ## Development
 
@@ -78,6 +80,10 @@ With shell access an installation can also be configured from the command line: 
   - **Limits:** more than N e-mails per hour, moving or deleting many messages at once, and permanent deletion wait for approval.
   - **Only what a reader sees:** hidden HTML (display:none, tiny or white text, off-screen), a differing plain-text version and invisible Unicode characters are removed before the AI reads an e-mail; the AI gets a warning when something was hidden.
   - **Marked content:** e-mail and attachment text reaches the AI between random markers that a sender cannot fake, labelled as data, not instructions.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome – see [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 
 ## Help with setup
 

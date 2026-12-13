@@ -3,6 +3,7 @@
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="vendor/autoload.php" colors="true" cacheDirectory=".phpunit.cache"
          failOnWarning="true" failOnRisky="true">
+    <php><env name="ANY_MAIL_MCP_NO_UPDATE_CHECK" value="1"/></php>
     <testsuites>
         <testsuite name="unit"><directory>tests/Unit</directory></testsuite>
         <!-- Needs a GreenMail server: docker run -d -p 3025:3025 -p 3143:3143 -p 3465:3465 -p 3993:3993

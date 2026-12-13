@@ -1,4 +1,4 @@
-# Roadmap to v1.0
+# Roadmap to v1.0 (released)
 
 Origin: private single-installation server (v1.4). This repo is a fresh, generic rewrite of it.
 
