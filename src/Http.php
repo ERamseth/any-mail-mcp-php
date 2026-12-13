@@ -37,7 +37,13 @@ final class Http
     /** Path of the app folder below the web root, '' when installed at the root. */
     public static function basePath(): string
     {
-        $dir = str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php')));
+        $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'));
+        // Only the front controller tells where the app lives. (php -S up to 8.3 reports paths with a dot,
+        // like /.well-known/…, as the script name itself.)
+        if (basename($script) !== 'index.php') {
+            return '';
+        }
+        $dir = dirname($script);
         $dir = rtrim($dir, '/.');
         return $dir === '' ? '' : '/' . ltrim($dir, '/');
     }
