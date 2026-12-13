@@ -1,5 +1,6 @@
 <?php
 /** @var list<array> $clients @var array<string, array> $tokens @var ?string $newToken @var array<string, string> $names @var bool $showPerson @var string $mcpUrl
+ *  @var ?array<string, string> $manual @var ?string $manualError @var string $callback
  *  @var AnyMailMcp\Admin\Ui $ui @var Closure $e */
 $date = fn (?int $t) => $t ? date('Y-m-d H:i', $t) : '–';
 $button = fn (array $fields, string $label) => '<form method="post" class="inline">' . $ui->csrf()
@@ -24,6 +25,29 @@ $who = fn (string $id) => $showPerson ? '<div class="muted">' . $e($names[$id] ?
 <?php endforeach ?>
 </table>
 <?php endif ?>
+
+<details id="manual"<?= $manual !== null || $manualError !== null ? ' open' : '' ?>>
+<summary>ChatGPT says "Couldn't discover OAuth settings"? Set it up by hand</summary>
+<p class="muted">Some hosters' firewalls block the requests ChatGPT uses to set itself up automatically (it identifies itself as <code>aiohttp</code>). Using the connector afterwards works fine. So: in ChatGPT, open the connector's <i>OAuth advanced settings</i>, copy the <b>Callback URL</b> shown there and paste it here.</p>
+<?php if ($manualError !== null): ?><div class="alert err"><?= $e($manualError) ?></div><?php endif ?>
+<?php if ($manual === null): ?>
+<form method="post" action="<?= $e($ui->url('/admin/connections')) ?>#manual" class="row">
+  <?= $ui->csrf() ?>
+  <input type="hidden" name="action" value="manual_client">
+  <input name="callback" value="<?= $e($callback) ?>" placeholder="https://chatgpt.com/connector/oauth/…" maxlength="500" style="flex:1" required>
+  <button>Create settings</button>
+</form>
+<?php else: ?>
+<div class="alert ok">Done. Enter these values in ChatGPT: registration method <b>User-Defined OAuth Client</b>, leave the client secret empty, switch <b>PKCE on</b> and <b>OIDC off</b>.</div>
+<table class="copy-table">
+<?php foreach ($manual as $label => $value): ?>
+  <tr><td><?= $e($label) ?></td><td><code><?= $e($value) ?></code></td><td><button type="button" class="secondary small copy" data-copy="<?= $e($value) ?>" hidden>Copy</button></td></tr>
+<?php endforeach ?>
+</table>
+<p class="muted">The callback URL changes when you start over in ChatGPT – then create new settings here.</p>
+<script src="<?= $e($ui->url('/assets/copy.js')) ?>" defer></script>
+<?php endif ?>
+</details>
 
 <h2>Access tokens</h2>
 <p class="muted">For tools without OAuth (n8n, scripts). Send as header <code>Authorization: Bearer &lt;token&gt;</code>. A token sees the same mailboxes as its owner.</p>

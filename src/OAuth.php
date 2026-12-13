@@ -130,10 +130,38 @@ final class OAuth
         }
         $name = trim(preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string) ($in['client_name'] ?? '')) ?? '');
         $name = mb_substr($name !== '' ? $name : parse_url($uris[0], PHP_URL_HOST), 0, 80);
-        $ip = Http::clientIp($this->cfg);
+        $created = $this->createClient($name, $uris, $method, Http::clientIp($this->cfg));
+        if ($created === null) {
+            $this->error('temporarily_unavailable', 'Too many client registrations, try again later', 429);
+        }
+        [$id, $secret] = $created;
+
+        $out = [
+            'client_id' => $id,
+            'client_id_issued_at' => time(),
+            'client_name' => $name,
+            'redirect_uris' => array_values($uris),
+            'grant_types' => ['authorization_code', 'refresh_token'],
+            'response_types' => ['code'],
+            'token_endpoint_auth_method' => $method,
+            'scope' => self::SCOPE,
+        ];
+        if ($secret !== null) {
+            $out += ['client_secret' => $secret, 'client_secret_expires_at' => 0];
+        }
+        Http::json($out, 201);
+    }
+
+    /**
+     * Stores a new OAuth client (redirect URIs must already be checked). Also used by the admin area for apps whose
+     * automatic registration is blocked, e.g. by a hoster's firewall.
+     * @param list<string> $uris
+     * @return array{0: string, 1: ?string}|null [client id, secret or null], null when the registration limit is reached
+     */
+    public function createClient(string $name, array $uris, string $method, string $ip): ?array
+    {
         $id = 'c_' . bin2hex(random_bytes(16));
         $secret = $method === 'none' ? null : bin2hex(random_bytes(32));
-
         $ok = $this->store->transaction(function (array &$d) use ($id, $name, $uris, $method, $secret, $ip): bool {
             $this->purge($d);
             $recent = array_filter($d['registrations'][$ip] ?? [], fn ($t) => $t > time() - 3600);
@@ -152,24 +180,7 @@ final class OAuth
             ];
             return true;
         });
-        if (!$ok) {
-            $this->error('temporarily_unavailable', 'Too many client registrations, try again later', 429);
-        }
-
-        $out = [
-            'client_id' => $id,
-            'client_id_issued_at' => time(),
-            'client_name' => $name,
-            'redirect_uris' => array_values($uris),
-            'grant_types' => ['authorization_code', 'refresh_token'],
-            'response_types' => ['code'],
-            'token_endpoint_auth_method' => $method,
-            'scope' => self::SCOPE,
-        ];
-        if ($secret !== null) {
-            $out += ['client_secret' => $secret, 'client_secret_expires_at' => 0];
-        }
-        Http::json($out, 201);
+        return $ok ? [$id, $secret] : null;
     }
 
     // ---------------------------------------------------------------- authorization endpoint

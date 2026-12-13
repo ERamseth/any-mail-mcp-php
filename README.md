@@ -54,6 +54,8 @@ With shell access you can also run `composer create-project --no-dev dave2sidefy
 
 **Update:** download the new ZIP and extract it over the old one (replace existing files). Your settings live in a separate data folder (`<app>-data` next to the app) and stay untouched. Admins see a notice in the admin area when a new release is out (the installation asks GitHub for the latest release number once a day; switch it off in the Guide under *Updating*, or for a whole server with `ANY_MAIL_MCP_NO_UPDATE_CHECK=1`). To get an e-mail as well, watch this repository's releases.
 
+**ChatGPT says "Couldn't discover OAuth settings"?** Many hosters' firewalls (ModSecurity bot lists) block the user agent `aiohttp`, which ChatGPT uses only for its automatic setup. Open *Connections → Set it up by hand* in the admin area, paste ChatGPT's callback URL and copy the values into ChatGPT's *OAuth advanced settings* – the connector then works normally. Or ask your hoster to allow `aiohttp` for this (sub)domain.
+
 ## Development
 
 ```sh

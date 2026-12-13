@@ -170,6 +170,20 @@ final class AdminFlowTest extends TestCase
         preg_match('~amm_[a-f0-9]{48}~', $html, $m);
         $this->assertStringContainsString(hash('sha256', $m[0]), $this->config());
 
+        // Manual OAuth setup (hoster firewall blocks ChatGPT's automatic registration).
+        [, , $html] = $this->http('POST', '/admin/connections', ['csrf' => $csrf, 'action' => 'manual_client', 'callback' => 'https://evil.example/cb']);
+        $this->assertStringContainsString('Allowed hosts', $html);
+        $cb = 'https://chatgpt.com/connector/oauth/abc123';
+        [$st, , $html] = $this->http('POST', '/admin/connections', ['csrf' => $csrf, 'action' => 'manual_client', 'callback' => $cb]);
+        $this->assertSame(200, $st);
+        $this->assertMatchesRegularExpression('~<code>(c_[a-f0-9]{32})</code>~', $html);
+        $this->assertStringContainsString($this->server->base . '/oauth/token', $html);
+        preg_match('~<code>(c_[a-f0-9]{32})</code>~', $html, $m);
+        [$st, , $html] = $this->http('GET', '/oauth/authorize?' . http_build_query(['response_type' => 'code', 'client_id' => $m[1],
+            'redirect_uri' => $cb, 'code_challenge' => str_repeat('a', 43), 'code_challenge_method' => 'S256', 'state' => 'x']));
+        $this->assertSame(200, $st, 'the hand-made client can start a sign-in');
+        $this->assertStringNotContainsString('Unknown app', $html);
+
         $this->assertSame(302, $this->http('POST', '/admin/account?email=alice%40example.test', ['csrf' => $csrf, 'action' => 'remove'])[0]);
         $this->assertStringNotContainsString('alice@example.test', $this->config());
 

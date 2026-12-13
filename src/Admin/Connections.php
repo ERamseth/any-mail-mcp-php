@@ -21,6 +21,8 @@ final class Connections
         $me = $ui->userId();
         $scope = $ui->isAdmin() ? null : $me;
         $newToken = null;
+        $manual = null;
+        $manualError = null;
         if ($ui->isPost()) {
             $id = $ui->post('id');
             $owner = $ui->post('user');
@@ -48,8 +50,11 @@ final class Connections
                         $t[hash('sha256', $newToken)] = ['name' => $name, 'created' => time(), 'user' => $me, 'expires' => $expires];
                     });
                     break;
+                case 'manual_client':
+                    [$manual, $manualError] = $this->manualClient(trim($ui->post('callback')));
+                    break;
             }
-            if ($newToken === null) {
+            if ($newToken === null && $manual === null && $manualError === null) {
                 $ui->redirect('/admin/connections');
             }
         }
@@ -62,7 +67,41 @@ final class Connections
             'names' => array_map(fn ($u) => $u['name'], $ui->users->all()),
             'showPerson' => $scope === null && count($ui->users->all()) > 1,
             'mcpUrl' => $ui->url('/mcp'),
+            'manual' => $manual,
+            'manualError' => $manualError,
+            'callback' => $ui->isPost() ? trim($ui->post('callback')) : '',
         ]);
+    }
+
+    /**
+     * Registers an OAuth client for one callback URL and returns everything an app's manual OAuth form asks for.
+     * Needed when a hoster's firewall blocks the app's automatic setup requests (ChatGPT: User-Agent "aiohttp").
+     * @return array{0: ?array<string, string>, 1: ?string} [values, error]
+     */
+    private function manualClient(string $callback): array
+    {
+        $ui = $this->ui;
+        if ($callback === '' || strlen($callback) > 500 || !$ui->oauth->redirectAllowed($callback)) {
+            return [null, 'Paste the callback URL exactly as your app shows it (for ChatGPT it starts with https://chatgpt.com/). '
+                . 'Allowed hosts: ' . implode(', ', $ui->cfg->redirectHosts()) . '.'];
+        }
+        $host = (string) parse_url($callback, PHP_URL_HOST);
+        $name = (str_contains($host, 'chatgpt') ? 'ChatGPT' : (str_contains($host, 'claude') ? 'Claude' : $host)) . ' (set up by hand)';
+        $created = $ui->oauth->createClient($name, [$callback], 'none', \AnyMailMcp\Http::clientIp($ui->cfg));
+        if ($created === null) {
+            return [null, 'Too many apps were registered in the last hour. Please try again later.'];
+        }
+        $base = \AnyMailMcp\Http::baseUrl($ui->cfg);
+        return [[
+            'OAuth client ID' => $created[0],
+            'Token endpoint auth method' => 'none',
+            'Scopes / base scopes' => \AnyMailMcp\OAuth::SCOPE,
+            'Auth URL' => $base . '/oauth/authorize',
+            'Token URL' => $base . '/oauth/token',
+            'Registration URL' => $base . '/oauth/register',
+            'Authorization server base' => $base,
+            'Resource' => $base . '/mcp',
+        ], null];
     }
 
     /** @param callable(array &$tokens): void $change */
