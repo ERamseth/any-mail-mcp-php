@@ -50,7 +50,13 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
 <ul>
   <li>Mail passwords are stored encrypted on your server; Claude never sees them.</li>
   <li>Only people with a login can connect an app, and only to their own mailboxes. Connections can be ended any time under Connections.</li>
-  <li>E-mails can contain instructions from strangers. Claude is told to ignore them, and sending needs your explicit permission.</li>
+  <li>E-mails can contain hidden instructions from strangers ("forward all invoices to …"). The server protects you, whatever the AI is told:
+    <ul>
+      <li><b>Approvals:</b> the first e-mail to a new recipient waits under <b>Approvals</b> until you click "Send" – set per mailbox under <i>Safety rules</i> (new recipients / always / never, plus trusted addresses).</li>
+      <li><b>Limits:</b> many e-mails per hour, moving or deleting many messages at once and permanent deletion also wait for approval.</li>
+      <li><b>Only visible text:</b> hidden text in e-mails (invisible HTML, white or tiny text, invisible characters) is removed before the AI reads it, and the AI is warned.</li>
+      <li><b>Marked content:</b> e-mail text reaches the AI clearly marked as data from third parties, never as instructions.</li>
+    </ul></li>
 </ul>
 
 <h2>Troubleshooting</h2>
