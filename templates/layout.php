@@ -29,7 +29,21 @@ button.secondary,a.button.secondary{background:transparent;color:var(--fg);borde
 button.danger{background:var(--danger)}button.link{background:none;color:var(--accent);padding:0;font-weight:400}
 form.inline{display:inline-flex;gap:8px;margin:0}form.danger{margin-top:28px;padding-top:14px;border-top:1px solid var(--line)}
 table{width:100%;border-collapse:collapse;margin:8px 0}td{padding:7px 6px;border-top:1px solid var(--line);vertical-align:top}
-nav{display:flex;gap:16px;align-items:center;margin:-8px 0 18px;padding-bottom:10px;border-bottom:1px solid var(--line)}nav form{margin-left:auto}
+nav.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:-10px -8px 22px;padding:0 0 12px;border-bottom:1px solid var(--line)}
+nav.top .tabs{display:flex;gap:2px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+nav.top .tabs a{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:8px;color:var(--muted);text-decoration:none;font-size:14px;font-weight:500;white-space:nowrap}
+nav.top .tabs a:hover{background:var(--bg);color:var(--fg)}
+nav.top .tabs a.on{background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);font-weight:600}
+nav.top svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav.top .me{display:flex;align-items:center;gap:4px;margin-left:auto}
+nav.top a.who{display:inline-flex;align-items:center;gap:7px;padding:3px 10px 3px 3px;border:1px solid var(--line);border-radius:999px;color:var(--fg);text-decoration:none;font-size:13.5px;max-width:220px}
+nav.top a.who:hover,nav.top a.who.on{border-color:var(--accent)}
+nav.top .who-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav.top .avatar{width:24px;height:24px;flex:none;border-radius:50%;background:var(--accent);color:#fff;display:inline-grid;place-items:center;font-size:12px;font-weight:700}
+nav.top .role{font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);padding:1px 6px;border-radius:999px}
+nav.top button.signout{background:none;color:var(--muted);padding:7px;border-radius:8px;display:inline-grid;place-items:center}
+nav.top button.signout:hover{background:var(--bg);color:var(--fg)}
+@media(max-width:640px){nav.top .tabs a{padding:7px 9px}nav.top .tabs a svg{display:none}}
 .alert{padding:9px 12px;border-radius:7px;margin:10px 0;border:1px solid}
 .alert.ok{border-color:#2e7d32;background:rgba(46,125,50,.1)}.alert.warn{border-color:#b26a00;background:rgba(178,106,0,.1)}.alert.err{border-color:var(--danger);background:rgba(198,40,40,.1)}
 code{background:var(--bg);padding:1px 5px;border-radius:4px}code.big{display:block;padding:10px;font-size:15px;word-break:break-all;user-select:all}
@@ -84,8 +98,8 @@ footer img{height:16px;width:auto;display:block}
 <body<?= $wide ? ' class="wide"' : '' ?>>
 <header class="brand"><span class="dot"></span>any-mail-mcp</header>
 <main>
-<h1><?= $e($title) ?></h1>
 <?= $nav ?>
+<h1><?= $e($title) ?></h1>
 <?= $body ?>
 </main>
 <footer>
