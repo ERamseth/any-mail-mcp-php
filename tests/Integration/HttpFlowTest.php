@@ -46,6 +46,7 @@ final class HttpFlowTest extends TestCase
         // Discovery
         [$st, , $body] = $this->http('GET', '/.well-known/oauth-protected-resource/mcp');
         $this->assertSame(200, $st);
+        $this->assertIsArray(json_decode($body, true), 'discovery answer is JSON: ' . substr($body, 0, 500));
         $this->assertSame(self::$base, json_decode($body, true)['authorization_servers'][0]);
         [, , $body] = $this->http('GET', '/.well-known/oauth-authorization-server');
         $meta = json_decode($body, true);
