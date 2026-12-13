@@ -6,9 +6,7 @@ Pure PHP: it runs on the same web hosting as your mailboxes. No Node, no Docker,
 
 Gmail and Outlook have ready-made AI connectors; self-hosted mailboxes don't. any-mail-mcp fills that gap with plain IMAP/SMTP, so it works with any standard mail server (Plesk, cPanel, DirectAdmin, ISPConfig, Mailcow, Postfix/Dovecot …). The big providers work too.
 
-> Status: work in progress, not ready for use yet. See [docs/ROADMAP.md](docs/ROADMAP.md).
-
-## What it will do
+## What it does
 
 - Remote MCP server with OAuth 2.1 (dynamic client registration) – add it in claude.ai or ChatGPT by pasting one URL
 - Any IMAP/SMTP mail server – built for self-hosted and web-hosting mail
@@ -17,7 +15,7 @@ Gmail and Outlook have ready-made AI connectors; self-hosted mailboxes don't. an
 - Statistics: actions per day, who uses it, which apps and mailboxes, what the AI does (counts only, 12 months)
 - Teams: everyone signs in with their own login and connects their own Claude/ChatGPT; admins decide who may use which mailbox; personal signatures per mailbox; invitation links instead of shared passwords
 - Read, search, threads, flags, folders, drafts, send/reply/forward with attachments, calendar invites, signatures
-- Safe by default: drafts instead of sending, every write permission switchable, action log
+- Safe by default: drafts instead of sending, every write permission switchable, approvals for e-mails to new recipients, action log (details below)
 - Setup in the browser: upload the ZIP, open the site, enter your mail address – servers are detected automatically
 
 ## Requirements
@@ -28,9 +26,12 @@ PHP 8.2+ with `openssl`, `mbstring`, `json`, `sodium`, `iconv`; optional `curl`,
 
 1. Create a (sub)domain, e.g. `mail-ai.example.com`, with HTTPS (Let's Encrypt) and **PHP 8.2 or newer switched on**.
    Plesk: new subdomains can start with PHP off – *Websites & Domains → the subdomain → PHP → "PHP support"*. If you see PHP source code instead of a page, PHP is off.
-2. Upload the release ZIP and extract it so that `index.php` sits in the document root (Plesk: set the document root to `<subdomain>/any-mail-mcp` and extract the ZIP in `<subdomain>/`).
+2. Download `any-mail-mcp.zip` from the [latest release](https://github.com/dave2sidefyn/any-mail-mcp-php/releases/latest) (it includes all dependencies), upload it and extract it so that `index.php` sits in the document root (Plesk: set the document root to `<subdomain>/any-mail-mcp` and extract the ZIP in `<subdomain>/`).
+   nginx without Apache behind it: see [docs/nginx.md](docs/nginx.md).
 3. Open the site within one hour: it runs a server check, creates your admin account and helps you add your mailbox. Invite your team later under People.
 4. Copy the connector URL shown in the admin area into Claude (Settings → Connectors) or ChatGPT.
+
+**Update:** download the new ZIP and extract it over the old one (replace existing files). Your settings live in a separate data folder (`<app>-data` next to the app) and stay untouched.
 
 ## Development
 

@@ -9,7 +9,8 @@
         "ext-mbstring": "*",
         "ext-openssl": "*",
         "directorytree/imapengine": "^1.28",
-        "smalot/pdfparser": "^2.12"
+        "smalot/pdfparser": "^2.12",
+        "zbateson/mail-mime-parser": "^3.0|^4.0"
     },
     "require-dev": {
         "phpunit/phpunit": "^11.5"

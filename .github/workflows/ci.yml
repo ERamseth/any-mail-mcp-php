@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  phpunit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.2', '8.4']
+    services:
+      greenmail:
+        image: greenmail/standalone:2.1.3
+        ports: ['3465:3465', '3993:3993']
+        env:
+          GREENMAIL_OPTS: -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=alice:secret@example.test,bob:secret@example.test -Dgreenmail.users.login=email
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, openssl, sodium, iconv, gd, zip, dom
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      - name: Wait for GreenMail
+        run: for i in $(seq 1 30); do nc -z 127.0.0.1 3993 && exit 0; sleep 2; done; exit 1
+      # Integration tests skip themselves without GreenMail; in CI a skip means something is wrong.
+      - run: vendor/bin/phpunit --fail-on-skipped

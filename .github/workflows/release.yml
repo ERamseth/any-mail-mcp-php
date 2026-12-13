@@ -1,0 +1,32 @@
+name: Release
+
+# Push a tag like v0.5.0 to publish any-mail-mcp.zip (app + vendor/, ready to upload to a web host).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: composer:v2
+          coverage: none
+      - name: Build package
+        run: |
+          mkdir -p build/any-mail-mcp
+          git archive HEAD | tar -x -C build/any-mail-mcp
+          cd build/any-mail-mcp
+          composer install --no-dev --no-interaction --no-progress --optimize-autoloader
+          rm -rf tests docs .github phpunit.xml.dist composer.lock
+          cd .. && zip -qr any-mail-mcp.zip any-mail-mcp
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" build/any-mail-mcp.zip --title "$GITHUB_REF_NAME" --generate-notes

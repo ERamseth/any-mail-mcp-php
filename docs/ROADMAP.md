@@ -24,9 +24,9 @@ Origin: private single-installation server (v1.4). This repo is a fresh, generic
 
 ## Phase 3 – Admin area
 - [x] Accounts (add/edit/test/remove), permissions per account (send, move, delete, folders)
-- [ ] Signature editor with logo upload and live preview
+- [x] Signature editor: visual editor, logo upload, rotating variants
 - [x] "Connect" page: URL to copy + steps for claude.ai, Claude Desktop/Code, ChatGPT
-- [ ] Action log (what was sent/moved/deleted, by which client)
+- [x] Action log (what was sent/moved/deleted, by which client), statistics
 - [x] Active connections: list and revoke OAuth clients; create/delete static access tokens; change admin password
 
 ## Done along the way
@@ -35,14 +35,15 @@ Origin: private single-installation server (v1.4). This repo is a fresh, generic
 - [x] sidefyn branding: colors, footer credit with logo, "help with setup" link, README section
 
 ## Phase 4 – Hardening and release
-- [ ] CSRF protection, strict CSP, security headers
-- [ ] Run the test suite in CI (GitHub Actions service container with GreenMail)
-- [ ] Release workflow: ZIP with `vendor/` included
-- [ ] Docs: install, update, security notes, FAQ; screenshots
-- [ ] Review history for personal data before going public
+- [x] CSRF protection, strict CSP, security headers
+- [x] Run the test suite in CI (GitHub Actions service container with GreenMail)
+- [x] Release workflow: ZIP with `vendor/` included (push a `v*` tag)
+- [x] Docs: install, update, security notes, nginx, FAQ in the in-app guide
+- [ ] Screenshots in the README
+- [x] Review history for personal data before going public
 
 ## Phase 5 – Migrate sidefyn's own installation
-- [ ] mail-mcp.sidefyn.ch runs the public release; private repo keeps only deployment + data
+- [x] sidefyn's own mailboxes run on the public release (any-mail.sidefyn.ch)
 
 - Done: activity log (/admin/activity, per mailbox), mailbox status with unread counts on the overview, signature editor with logo upload.
 - Done: teams – logins per person (admin/user), mailbox access per person, invitation links, personal signatures, per-person connections and activity. Old single-password installs become login "admin".
