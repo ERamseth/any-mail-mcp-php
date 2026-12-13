@@ -52,7 +52,7 @@ ol.guide code.big{margin:6px 0}
 .hint{font-size:13px;color:var(--muted);margin:4px 0 0}
 footer{max-width:560px;margin:18px auto 6vh;text-align:center;font-size:12px;color:var(--muted)}.wide footer{max-width:760px}
 footer a.by{display:inline-flex;align-items:center;gap:6px;color:var(--muted);text-decoration:none}
-footer img{height:16px;background:#fff;border-radius:4px;padding:2px 5px}
+footer img{height:16px;width:auto;display:block}
 </style>
 </head>
 <body<?= $wide ? ' class="wide"' : '' ?>>
@@ -63,7 +63,7 @@ footer img{height:16px;background:#fff;border-radius:4px;padding:2px 5px}
 <?= $body ?>
 </main>
 <footer>
-  <a class="by" href="https://sidefyn.ch/?ref=any-mail-mcp" target="_blank" rel="noopener">open source by <img src="<?= $e($logo) ?>" alt="sidefyn" width="44" height="16"></a>
+  <a class="by" href="https://sidefyn.ch/?ref=any-mail-mcp" target="_blank" rel="noopener">open source by <picture><source srcset="<?= $e(str_replace('.png', '-dark.png', $logo)) ?>" media="(prefers-color-scheme: dark)"><img src="<?= $e($logo) ?>" alt="sidefyn" width="44" height="16"></picture></a>
   · <a href="<?= $e($help) ?>">Guide &amp; help</a>
 </footer>
 </body>
