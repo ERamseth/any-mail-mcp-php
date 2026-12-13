@@ -14,14 +14,15 @@ final class Requirements
     {
         $r = [];
         $r[] = ['PHP version', version_compare(PHP_VERSION, '8.2.0', '>=') ? 'ok' : 'fail', PHP_VERSION . ' (8.2 or newer needed)'];
-        foreach (['openssl' => 'TLS connections to mail servers', 'mbstring' => 'text handling', 'json' => 'protocol',
-            'sodium' => 'encrypting stored mail passwords', 'iconv' => 'character sets'] as $ext => $why) {
-            $r[] = ['PHP extension ' . $ext, extension_loaded($ext) ? 'ok' : 'fail', $why];
-        }
-        foreach (['curl' => 'faster server autodetection', 'gd' => 'shrinking large photos for the AI',
-            'zip' => 'reading Word/Excel attachments', 'dom' => 'reading Word/Excel attachments'] as $ext => $why) {
-            $r[] = ['PHP extension ' . $ext, extension_loaded($ext) ? 'ok' : 'warn', 'optional: ' . $why];
-        }
+        $missing = fn (array $exts) => array_values(array_filter($exts, fn ($x) => !extension_loaded($x)));
+        $required = $missing(['openssl', 'mbstring', 'json', 'sodium', 'iconv']);
+        $r[] = ['PHP extensions', $required === [] ? 'ok' : 'fail', $required === []
+            ? 'openssl, mbstring, json, sodium, iconv'
+            : 'missing: ' . implode(', ', $required) . ' (enable them in your hosting panel)'];
+        $optional = $missing(['curl', 'gd', 'zip', 'dom']);
+        $r[] = ['Optional extensions', $optional === [] ? 'ok' : 'warn', $optional === []
+            ? 'curl, gd, zip, dom'
+            : 'missing: ' . implode(', ', $optional) . ' (curl: faster autodetection, gd: shrinking photos, zip/dom: Word and Excel attachments)'];
         $r[] = ['HTTPS', Http::isHttps($cfg) ? 'ok' : (Http::isLocal() ? 'warn' : 'fail'),
             Http::isHttps($cfg) ? 'connection is encrypted' : 'Claude and ChatGPT only connect over HTTPS. Enable a certificate (e.g. Let\'s Encrypt) for this domain.'];
 

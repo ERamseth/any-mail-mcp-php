@@ -45,7 +45,7 @@ final class App
         }
 
         if ($route === '/setup' || $route === '/admin' || str_starts_with($route, '/admin/')) {
-            (new Admin\Admin($cfg, $oauth, $base))->handle($route);
+            Admin\Admin::handle($cfg, $oauth, $base, $route);
         }
         match ($route) {
             '/oauth/register' => (function () use ($oauth, $base) { self::cors(); $oauth->register($base); })(),
@@ -65,9 +65,7 @@ final class App
             if (!$cfg->isInstalled()) {
                 Http::redirect($base . '/setup');
             }
-            Http::html(Page::render('any-mail-mcp is running',
-                '<p>Add this address as a custom connector in Claude or ChatGPT:</p><p><code class="big">' . Http::e($base) . '/mcp</code></p>'
-                . '<p><a href="' . Http::e($base) . '/admin">Admin area</a></p>'));
+            Http::html(Page::render('any-mail-mcp is running', View::render('running', ['base' => $base])));
         }
         if ($method !== 'POST') {
             header('Allow: POST');

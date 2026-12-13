@@ -36,6 +36,10 @@ vendor/bin/phpunit
 
 With shell access an installation can also be configured from the command line: `php bin/amm set-password`, `php bin/amm add-account`, `php bin/amm test <email>`.
 
+## Help with setup
+
+Prefer not to do it yourself? [sidefyn](https://sidefyn.ch) installs and hosts any-mail-mcp for you and helps you bring Claude into your daily work – write to info@sidefyn.ch.
+
 ## License
 
-MIT – made by [sidefyn](https://sidefyn.ch) in Bern.
+MIT – made by [sidefyn](https://sidefyn.ch) in Bern, Switzerland.

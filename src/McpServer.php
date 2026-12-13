@@ -45,7 +45,8 @@ final class McpServer
                 'initialize' => [
                     'protocolVersion' => in_array($params['protocolVersion'] ?? null, self::PROTOCOLS, true) ? $params['protocolVersion'] : self::PROTOCOLS[0],
                     'capabilities' => ['tools' => ['listChanged' => false]],
-                    'serverInfo' => ['name' => 'any-mail-mcp-php', 'title' => 'Mail (IMAP/SMTP)', 'version' => self::VERSION],
+                    'serverInfo' => ['name' => 'any-mail-mcp-php', 'title' => 'Mail (IMAP/SMTP)', 'version' => self::VERSION,
+                        'websiteUrl' => 'https://github.com/dave2sidefyn/any-mail-mcp-php'],
                     'instructions' => self::instructions(),
                 ],
                 'ping' => (object) [],

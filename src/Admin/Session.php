@@ -129,6 +129,34 @@ final class Session
         });
     }
 
+    /** Per-session scratch data (e.g. an account form in progress). */
+    public function get(string $key): mixed
+    {
+        return $this->record['data'][$key] ?? null;
+    }
+
+    public function set(string $key, mixed $value): void
+    {
+        $sid = hash('sha256', (string) $this->id);
+        $this->store->transaction(function (array &$d) use ($sid, $key, $value): void {
+            if (!isset($d['sessions'][$sid])) {
+                return;
+            }
+            if ($value === null) {
+                unset($d['sessions'][$sid]['data'][$key]);
+            } else {
+                $d['sessions'][$sid]['data'][$key] = $value;
+            }
+        });
+        if ($this->record !== null) {
+            if ($value === null) {
+                unset($this->record['data'][$key]);
+            } else {
+                $this->record['data'][$key] = $value;
+            }
+        }
+    }
+
     private function cookie(string $value, int $expires): void
     {
         setcookie(self::COOKIE, $value, [

@@ -33,13 +33,13 @@ final class Autodetect
             'Thunderbird ISPDB' => self::ISPDB . $domain,
         ];
         foreach ($urls as $source => $url) {
-            if (($r = $this->fromXml($this->fetch($url), $email)) !== null) {
+            if (($r = self::parseConfig($this->fetch($url), $email)) !== null) {
                 return ['source' => $source] + $r;
             }
         }
         $mx = $this->mxDomain($domain);
         if ($mx !== null && $mx !== $domain) {
-            if (($r = $this->fromXml($this->fetch(self::ISPDB . $mx), $email)) !== null) {
+            if (($r = self::parseConfig($this->fetch(self::ISPDB . $mx), $email)) !== null) {
                 return ['source' => 'Thunderbird ISPDB (mail provider ' . $mx . ')'] + $r;
             }
         }
@@ -63,7 +63,8 @@ final class Autodetect
         return strlen($h) <= 253 && (bool) preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i', $h);
     }
 
-    private function fromXml(?string $xml, string $email): ?array
+    /** Parses a Thunderbird autoconfig document (clientConfig v1.1); null if it lacks IMAP or SMTP. */
+    public static function parseConfig(?string $xml, string $email): ?array
     {
         if ($xml === null || !str_contains($xml, 'clientConfig')) {
             return null;

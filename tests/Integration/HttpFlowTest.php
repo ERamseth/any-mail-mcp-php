@@ -11,8 +11,7 @@ final class HttpFlowTest extends TestCase
 {
     private const REDIRECT = 'http://localhost:33418/callback';
 
-    /** @var resource|null */
-    private static $server = null;
+    private static LocalServer $server;
     private static string $base;
     private static string $dataDir;
 
@@ -20,47 +19,20 @@ final class HttpFlowTest extends TestCase
     {
         self::$dataDir = TestEnv::dataDir();
         TestEnv::install(self::$dataDir);
-        $port = random_int(20000, 40000);
-        self::$base = 'http://127.0.0.1:' . $port;
-        $root = dirname(__DIR__, 2);
-        self::$server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, $root . '/index.php'], [
-            0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w'],
-        ], $pipes, $root, ['ANY_MAIL_MCP_DATA' => self::$dataDir] + getenv());
-        for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) {
-            usleep(100_000);
-        }
+        self::$server = new LocalServer(self::$dataDir);
+        self::$base = self::$server->base;
     }
 
     public static function tearDownAfterClass(): void
     {
-        if (is_resource(self::$server)) {
-            proc_terminate(self::$server);
-            proc_close(self::$server);
-        }
+        self::$server->stop();
         TestEnv::rmrf(self::$dataDir);
     }
 
-    /** @return array{0: int, 1: array<string,string>, 2: string} status, headers (lower-case), body */
+    /** @return array{0: int, 1: array<string,string>, 2: string} */
     private function http(string $method, string $path, array|string|null $body = null, array $headers = []): array
     {
-        $content = is_array($body) ? http_build_query($body) : $body;
-        if (is_array($body)) {
-            $headers[] = 'Content-Type: application/x-www-form-urlencoded';
-        }
-        $ctx = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => $content ?? '',
-            'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 30]]);
-        $res = file_get_contents(self::$base . $path, false, $ctx);
-        $status = 0;
-        $h = [];
-        foreach ($http_response_header ?? [] as $line) {
-            if (preg_match('~^HTTP/\S+ (\d+)~', $line, $m)) {
-                $status = (int) $m[1];
-            } elseif (str_contains($line, ':')) {
-                [$k, $v] = explode(':', $line, 2);
-                $h[strtolower(trim($k))] = trim($v);
-            }
-        }
-        return [$status, $h, (string) $res];
+        return self::$server->request($method, $path, $body, $headers);
     }
 
     private function rpc(string $token, string $method, array $params = [], bool $notification = false): array

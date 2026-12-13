@@ -15,7 +15,7 @@ DirectoryIndex index.php
     RewriteRule ^\.well-known/(oauth-|openid-) index.php [L]
 
     # Never serve code, dependencies, data or tooling directly.
-    RewriteRule ^(src|vendor|data|tests|docs|bin|scripts)(/|$) - [F,L]
+    RewriteRule ^(src|templates|vendor|data|tests|docs|bin|scripts)(/|$) - [F,L]
     RewriteRule (^|/)\.(?!well-known/acme-challenge/) - [F,L]
     RewriteRule \.(md|lock|json|xml|dist|sh)$ - [F,L]
 

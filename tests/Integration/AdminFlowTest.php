@@ -1,0 +1,136 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp\Tests\Integration;
+
+use AnyMailMcp\FileStore;
+use PHPUnit\Framework\TestCase;
+
+/** Setup wizard and admin area in the browser flow a new user goes through, against `php -S` + GreenMail. */
+final class AdminFlowTest extends TestCase
+{
+    private const PASSWORD = 'a long admin password';
+
+    private LocalServer $server;
+    private string $dataDir;
+
+    protected function setUp(): void
+    {
+        TestEnv::skipUnlessAvailable($this);
+        $this->dataDir = TestEnv::dataDir();
+        $this->server = new LocalServer($this->dataDir);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->server)) {
+            $this->server->stop();
+            TestEnv::rmrf($this->dataDir);
+        }
+    }
+
+    private function http(string $method, string $path, ?array $form = null): array
+    {
+        return $this->server->request($method, $path, $form);
+    }
+
+    private static function csrf(string $html): string
+    {
+        preg_match('~name="csrf" value="([a-f0-9]+)"~', $html, $m);
+        return $m[1] ?? '';
+    }
+
+    private function config(): string
+    {
+        return (string) file_get_contents($this->dataDir . '/config.php');
+    }
+
+    public function testNewUserJourney(): void
+    {
+        // A fresh installation sends everything to the setup.
+        $this->assertSame([302, $this->server->base . '/setup'], array_slice($this->redirect('GET', '/'), 0, 2));
+        $this->assertSame(302, $this->http('GET', '/admin')[0]);
+
+        [$st, , $html] = $this->http('GET', '/setup');
+        $this->assertSame(200, $st);
+        $this->assertStringContainsString('Server check', $html);
+        $this->assertStringContainsString('sidefyn', $html);
+
+        // Each setup response carries a fresh form token (as a browser would submit it).
+        [, , $html] = $this->http('POST', '/setup', ['csrf' => 'wrong', 'password' => self::PASSWORD, 'password2' => self::PASSWORD]);
+        $this->assertStringContainsString('expired', $html);
+        [, , $html] = $this->http('POST', '/setup', ['csrf' => self::csrf($html), 'password' => 'short', 'password2' => 'short']);
+        $this->assertStringContainsString('12 characters', $html);
+        [$st, $h] = $this->http('POST', '/setup', ['csrf' => self::csrf($html), 'password' => self::PASSWORD, 'password2' => self::PASSWORD]);
+        $this->assertSame(302, $st);
+        $this->assertStringEndsWith('/admin/account', $h['location']);
+        $this->assertSame(302, $this->http('GET', '/setup')[0], 'setup is closed once installed');
+
+        // Add a mailbox: autodetection finds nothing for example.test, so the settings are typed in.
+        [, , $html] = $this->http('GET', '/admin/account');
+        $csrf = self::csrf($html);
+        $this->assertNotSame('', $csrf);
+        [$st, , $html] = $this->http('POST', '/admin/account', ['csrf' => $csrf, 'action' => 'detect',
+            'email' => 'alice@example.test', 'password' => 'secret', 'name' => 'Alice', 'language' => 'de']);
+        $this->assertSame(200, $st);
+        $this->assertStringContainsString('No settings found', $html);
+        $this->assertStringNotContainsString('enc:v1', $html, 'passwords never go back to the browser');
+
+        $form = fn (int $smtpPort) => ['csrf' => $csrf, 'action' => 'save', 'name' => 'Alice', 'language' => 'de',
+            'imap' => ['host' => TestEnv::HOST, 'port' => 3993, 'encryption' => 'ssl', 'username' => 'alice@example.test', 'skip_cert' => '1'],
+            'smtp' => ['host' => TestEnv::HOST, 'port' => $smtpPort, 'encryption' => 'ssl', 'username' => 'alice@example.test', 'skip_cert' => '1', 'same_password' => '1'],
+            'permissions' => ['send' => '1']];
+        [$st, , $html] = $this->http('POST', '/admin/account', $form(3999));
+        $this->assertSame(400, $st);
+        $this->assertStringContainsString('connection test failed', $html);
+        $this->assertStringContainsString('IMAP: signed in', $html);
+
+        // Second attempt without retyping the password: the draft in the session still has it.
+        [$st, $h] = $this->http('POST', '/admin/account', $form(3465));
+        $this->assertSame(302, $st, 'saved after a successful test');
+        $this->assertStringContainsString('email=alice%40example.test', $h['location']);
+        $this->assertStringContainsString('enc:v1:', $this->config());
+        $this->assertStringNotContainsString("'secret'", $this->config());
+
+        [, , $html] = $this->http('GET', '/admin');
+        $this->assertStringContainsString('alice@example.test', $html);
+        $this->assertStringContainsString('/mcp', $html);
+
+        // Every signed-in POST needs the CSRF token.
+        $this->assertSame(400, $this->http('POST', '/admin/account?email=alice%40example.test', ['action' => 'remove'])[0]);
+
+        // Access token is shown once and stored hashed.
+        [, , $html] = $this->http('POST', '/admin/connections', ['csrf' => $csrf, 'action' => 'create_token', 'name' => 'n8n']);
+        $this->assertMatchesRegularExpression('~amm_[a-f0-9]{48}~', $html);
+        preg_match('~amm_[a-f0-9]{48}~', $html, $m);
+        $this->assertStringContainsString(hash('sha256', $m[0]), $this->config());
+
+        $this->assertSame(302, $this->http('POST', '/admin/account?email=alice%40example.test', ['csrf' => $csrf, 'action' => 'remove'])[0]);
+        $this->assertStringNotContainsString('alice@example.test', $this->config());
+
+        // Sign out and in again.
+        $this->http('POST', '/admin/logout', ['csrf' => $csrf]);
+        $this->assertStringEndsWith('/admin/login', $this->http('GET', '/admin')[1]['location']);
+        $this->assertSame(403, $this->http('POST', '/admin/login', ['password' => 'wrong password!'])[0]);
+        $this->assertSame(302, $this->http('POST', '/admin/login', ['password' => self::PASSWORD])[0]);
+        $this->assertSame(200, $this->http('GET', '/admin')[0]);
+    }
+
+    public function testUnfinishedSetupLocksItself(): void
+    {
+        (new FileStore($this->dataDir . '/admin.php'))->transaction(function (array &$d): void {
+            $d['setup_started'] = time() - 7200;
+        });
+        [$st, , $html] = $this->http('GET', '/setup');
+        $this->assertSame(403, $st);
+        $this->assertStringContainsString('admin.php', $html);
+        $this->assertStringNotContainsString('name="password"', $html);
+    }
+
+    /** @return array{0: int, 1: string} */
+    private function redirect(string $method, string $path): array
+    {
+        [$st, $h] = $this->http($method, $path);
+        return [$st, $h['location'] ?? ''];
+    }
+}

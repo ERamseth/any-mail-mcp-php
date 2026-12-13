@@ -29,6 +29,11 @@ Origin: private single-installation server (v1.4). This repo is a fresh, generic
 - [ ] Action log (what was sent/moved/deleted, by which client)
 - [x] Active connections: list and revoke OAuth clients; create/delete static access tokens; change admin password
 
+## Done along the way
+- [x] Code cleanup: MailService split into MailService/Outbox/Invites; admin area as small controllers + plain-PHP templates; account form drafts kept server-side (no passwords in hidden fields)
+- [x] Tests for setup + admin (browser flow) and autodetection
+- [x] sidefyn branding: colors, footer credit with logo, "help with setup" link, README section
+
 ## Phase 4 – Hardening and release
 - [ ] CSRF protection, strict CSP, security headers
 - [ ] Run the test suite in CI (GitHub Actions service container with GreenMail)
