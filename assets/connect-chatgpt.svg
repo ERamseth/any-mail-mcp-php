@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Adding the server in ChatGPT</title>
+  <desc id="d">Sketch of ChatGPT's Plugins, plus, Add custom MCP server form with the URL and OAuth selected, then the any-mail-mcp sign-in page.</desc>
+  <rect width="720" height="300" rx="14" fill="#f7fafb"/>
+  <circle cx="36" cy="34" r="14" fill="#3bbac5"/><text x="36" y="39" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">1</text>
+  <text x="58" y="39" font-size="13" fill="#294053">Plugins → + → <tspan font-weight="700">Add custom MCP server</tspan></text>
+  <rect x="22" y="58" width="390" height="220" rx="12" fill="#fff" stroke="#dde4ea" stroke-width="2"/>
+  <text x="42" y="88" font-size="15" font-weight="700" fill="#294053">Add custom MCP server</text>
+  <text x="42" y="112" font-size="12" fill="#6b7a88">Name</text>
+  <rect x="42" y="118" width="350" height="26" rx="6" fill="#fff" stroke="#dde4ea"/><text x="52" y="136" font-size="13" fill="#294053">Mail</text>
+  <text x="42" y="162" font-size="12" fill="#6b7a88">MCP server URL</text>
+  <rect x="42" y="168" width="350" height="26" rx="6" fill="#eef7f8" stroke="#3bbac5" stroke-width="2.5"/><text x="52" y="186" font-size="13" fill="#294053">https://your-domain/mcp</text>
+  <text x="42" y="212" font-size="12" fill="#6b7a88">Authentication</text>
+  <rect x="42" y="218" width="150" height="26" rx="6" fill="#eef7f8" stroke="#3bbac5" stroke-width="2.5"/><text x="52" y="236" font-size="13" fill="#294053">OAuth ▾</text>
+  <rect x="42" y="250" width="12" height="12" rx="2" fill="#294053"/><path d="M44 256l3 3 5-6" stroke="#fff" stroke-width="2" fill="none"/>
+  <text x="60" y="260" font-size="11" fill="#294053">I understand and want to continue</text>
+  <rect x="270" y="236" width="122" height="30" rx="6" fill="#294053"/><text x="331" y="256" font-size="12" text-anchor="middle" fill="#fff">Create as a plugin</text>
+  <path d="M424 168h40" stroke="#3bbac5" stroke-width="3"/><path d="M462 160l10 8-10 8z" fill="#3bbac5"/>
+  <circle cx="500" cy="34" r="14" fill="#3bbac5"/><text x="500" y="39" font-size="14" font-weight="700" text-anchor="middle" fill="#fff">2</text>
+  <text x="522" y="39" font-size="13" fill="#294053"><tspan font-weight="700">Install</tspan> → sign in</text>
+  <rect x="484" y="58" width="216" height="220" rx="12" fill="#fff" stroke="#3bbac5" stroke-width="2"/>
+  <circle cx="506" cy="84" r="6" fill="#3bbac5"/><text x="518" y="89" font-size="13" font-weight="700" fill="#294053">any-mail-mcp</text>
+  <text x="500" y="120" font-size="13" font-weight="700" fill="#294053">Connect ChatGPT</text>
+  <text x="500" y="140" font-size="11" fill="#6b7a88">ChatGPT wants mail access.</text>
+  <text x="500" y="170" font-size="12" fill="#6b7a88">Admin password</text>
+  <rect x="500" y="178" width="184" height="30" rx="6" fill="#fff" stroke="#dde4ea"/><text x="510" y="198" font-size="14" fill="#294053">••••••••••••</text>
+  <rect x="500" y="226" width="104" height="30" rx="6" fill="#1f9aa5"/><text x="552" y="246" font-size="13" text-anchor="middle" fill="#fff">Allow access</text>
+</svg>

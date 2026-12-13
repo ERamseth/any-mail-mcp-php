@@ -6,6 +6,7 @@ namespace AnyMailMcp\Admin;
 use AnyMailMcp\Config;
 use AnyMailMcp\Http;
 use AnyMailMcp\OAuth;
+use AnyMailMcp\Setup\ProviderHints;
 
 /** Router for the setup wizard (/setup) and the admin area (/admin...). Plain HTML forms, no JavaScript. */
 final class Admin
@@ -15,6 +16,9 @@ final class Admin
         $ui = new Ui($cfg, $oauth, Session::forConfig($cfg), $base);
         if ($route === '/setup') {
             (new Setup($ui))->handle();
+        }
+        if ($route === '/help') {
+            $ui->page('Guide', 'help', ['base' => $base, 'hints' => ProviderHints::all()]);
         }
         if (!$cfg->isInstalled()) {
             $ui->redirect('/setup');
@@ -65,7 +69,11 @@ final class Admin
 
     private static function dashboard(Ui $ui): never
     {
-        $ui->page('Overview', 'dashboard', ['mcpUrl' => $ui->url('/mcp'), 'accounts' => $ui->cfg->accounts()]);
+        $ui->page('Overview', 'dashboard', [
+            'mcpUrl' => $ui->url('/mcp'),
+            'accounts' => $ui->cfg->accounts(),
+            'connected' => $ui->oauth->clients() !== [] || $ui->cfg->get('api_tokens', []) !== [],
+        ]);
     }
 
     private static function password(Ui $ui): never

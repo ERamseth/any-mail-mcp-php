@@ -52,7 +52,7 @@ final class Ui
             $nav = View::render('admin/nav', ['ui' => $this, 'flash' => $this->session->takeFlash()]);
         }
         $body = View::render('admin/' . $template, $vars + ['ui' => $this]);
-        Http::html(Page::render($title, $body, $nav !== '', $nav), $status);
+        Http::html(Page::render($title, $body, true, $nav), $status);
     }
 
     public function message(string $title, string $text, int $status = 200): never

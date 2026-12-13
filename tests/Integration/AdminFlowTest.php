@@ -51,8 +51,14 @@ final class AdminFlowTest extends TestCase
         $this->assertSame([302, $this->server->base . '/setup'], array_slice($this->redirect('GET', '/'), 0, 2));
         $this->assertSame(302, $this->http('GET', '/admin')[0]);
 
+        [$st, , $html] = $this->http('GET', '/help');
+        $this->assertSame(200, $st, 'the guide is public, also before setup');
+        $this->assertStringContainsString('Connect Claude', $html);
+        $this->assertStringContainsString('app password', $html);
+
         [$st, , $html] = $this->http('GET', '/setup');
         $this->assertSame(200, $st);
+        $this->assertStringContainsString('how-it-works.svg', $html);
         $this->assertStringContainsString('Server check', $html);
         $this->assertStringContainsString('sidefyn', $html);
 
@@ -94,6 +100,7 @@ final class AdminFlowTest extends TestCase
 
         [, , $html] = $this->http('GET', '/admin');
         $this->assertStringContainsString('alice@example.test', $html);
+        $this->assertStringContainsString('Last step: connect Claude', $html, 'onboarding until an app is connected');
         $this->assertStringContainsString('/mcp', $html);
 
         // Every signed-in POST needs the CSRF token.

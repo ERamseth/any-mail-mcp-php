@@ -1,20 +1,22 @@
-<?php /** @var string $mcpUrl @var array<string, array> $accounts @var AnyMailMcp\Admin\Ui $ui @var Closure $e */ ?>
-<h2>Connect</h2>
-<p>Connector URL:</p>
-<code class="big"><?= $e($mcpUrl) ?></code>
-<details>
-  <summary>How to connect</summary>
-  <p><b>claude.ai, Claude Desktop and mobile:</b> Settings → Connectors → Add custom connector → paste the URL → Add.
-  Click Connect and sign in with the admin password. The connector then works in all your Claude apps.</p>
-  <p><b>Claude Code:</b> <code>claude mcp add --transport http any-mail <?= $e($mcpUrl) ?></code>, then <code>/mcp</code> to sign in.</p>
-  <p><b>ChatGPT:</b> Settings → Apps &amp; Connectors → Advanced → enable developer mode, then Create → paste the URL, authentication OAuth.</p>
-  <p><b>Other clients without OAuth:</b> create an access token under <a href="<?= $e($ui->url('/admin/connections')) ?>">Connections</a>.</p>
-</details>
-
-<h2>Mailboxes</h2>
+<?php /** @var string $mcpUrl @var array<string, array> $accounts @var bool $connected @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view */ ?>
 <?php if ($accounts === []): ?>
-<p class="muted">No mailbox yet.</p>
+  <?= $view('partials/steps', ['current' => 2]) ?>
+  <div class="info">Next: add the mailbox Claude should work with.</div>
+  <div class="row"><a class="button" href="<?= $e($ui->url('/admin/account')) ?>">Add mailbox</a></div>
+<?php elseif (!$connected): ?>
+  <?= $view('partials/steps', ['current' => 3]) ?>
+  <h2>Last step: connect Claude or ChatGPT</h2>
+  <p>Your connector URL – this is all Claude or ChatGPT needs:</p>
+  <code class="big"><?= $e($mcpUrl) ?></code>
+  <?= $view('partials/connect-steps', ['base' => $ui->base, 'mcpUrl' => $mcpUrl]) ?>
 <?php else: ?>
+  <h2>Connector URL</h2>
+  <code class="big"><?= $e($mcpUrl) ?></code>
+  <details><summary>How to connect another app or device</summary><?= $view('partials/connect-steps', ['base' => $ui->base, 'mcpUrl' => $mcpUrl]) ?></details>
+<?php endif ?>
+
+<?php if ($accounts !== []): ?>
+<h2>Mailboxes</h2>
 <table>
 <?php foreach ($accounts as $a): ?>
   <tr>
@@ -24,5 +26,6 @@
   </tr>
 <?php endforeach ?>
 </table>
+<div class="row"><a class="button secondary" href="<?= $e($ui->url('/admin/account')) ?>">Add another mailbox</a></div>
 <?php endif ?>
-<div class="row"><a class="button" href="<?= $e($ui->url('/admin/account')) ?>">Add mailbox</a></div>
+<?= $view('partials/help-card', ['base' => $ui->base, 'context' => 'Questions about connecting Claude or about what it can do with your mail?']) ?>

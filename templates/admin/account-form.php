@@ -1,18 +1,28 @@
 <?php
 /**
  * @var array $acc normalized account @var bool $isNew @var list<array{0: string, 1: string}> $notice
- * @var list<string> $languages @var string $action @var bool $sameSmtpPassword @var AnyMailMcp\Admin\Ui $ui @var Closure $e
+ * @var list<string> $languages @var string $action @var bool $sameSmtpPassword @var list<array> $hints @var bool $failed
+ * @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view
  */
 $labels = ['en' => 'English', 'de' => 'Deutsch'];
 $encryptions = ['ssl' => 'SSL/TLS', 'starttls' => 'STARTTLS', 'none' => 'none (insecure)'];
 $permissions = [
-    'send' => 'Send mail (otherwise only drafts that you send yourself)',
-    'move' => 'Move mail between folders',
-    'delete' => 'Delete mail (to the trash; permanent delete only from the trash)',
-    'folders' => 'Create, rename and delete folders',
+    'send' => ['Send e-mails', 'Without it Claude only writes drafts, which you send yourself from your mail app. Recommended: off at first.'],
+    'move' => ['Move e-mails between folders', 'For sorting and archiving.'],
+    'delete' => ['Delete e-mails', 'Moves them to the trash; permanent deletion only from the trash.'],
+    'folders' => ['Manage folders', 'Create, rename and delete folders.'],
 ];
 ?>
+<?php if ($isNew): ?><?= $view('partials/steps', ['current' => 2]) ?><?php endif ?>
 <?php foreach ($notice as [$kind, $msg]): ?><div class="alert <?= $e($kind) ?>"><?= $e($msg) ?></div><?php endforeach ?>
+<?php foreach ($hints as $h): ?>
+<div class="alert warn"><b><?= $e($h['provider']) ?>:</b> <?= $e($h['hint']) ?>
+  <?php if ($h['url']): ?><a href="<?= $e($h['url']) ?>" target="_blank" rel="noopener">Open settings</a><?php endif ?></div>
+<?php endforeach ?>
+<?php if ($isNew): ?>
+<p class="muted">These are the settings your mail app uses too. Usually you only need to click <b>Test and save</b>.
+IMAP is for reading, SMTP for sending.</p>
+<?php endif ?>
 <form method="post" action="<?= $e($action) ?>">
   <?= $ui->csrf() ?>
   <div class="grid">
@@ -43,10 +53,10 @@ $permissions = [
   <?php endforeach ?>
 
   <fieldset>
-    <legend>What the AI may do</legend>
-    <p class="muted">Reading, searching, flags and drafts are always allowed.</p>
-    <?php foreach ($permissions as $p => $label): ?>
-    <label class="check"><input type="checkbox" name="permissions[<?= $p ?>]" value="1"<?= $acc['permissions'][$p] ? ' checked' : '' ?>> <?= $e($label) ?></label>
+    <legend>What Claude may do</legend>
+    <p class="muted">Reading, searching, marking as read and writing drafts are always allowed. Claude also asks you before it acts.</p>
+    <?php foreach ($permissions as $p => [$label, $help]): ?>
+    <label class="check"><input type="checkbox" name="permissions[<?= $p ?>]" value="1"<?= $acc['permissions'][$p] ? ' checked' : '' ?>> <span><?= $e($label) ?><span class="hint" style="display:block"><?= $e($help) ?></span></span></label>
     <?php endforeach ?>
   </fieldset>
 
@@ -58,6 +68,9 @@ $permissions = [
   </div>
 </form>
 
+<?php if ($failed): ?>
+<?= $view('partials/help-card', ['base' => $ui->base, 'context' => 'The connection does not work yet? Common causes: a missing app password, IMAP switched off at the provider, or a typo in the server name.']) ?>
+<?php endif ?>
 <?php if (!$isNew): ?>
 <form method="post" action="<?= $e($action) ?>" class="danger">
   <?= $ui->csrf() ?>

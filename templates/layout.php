@@ -1,5 +1,5 @@
 <?php
-/** @var string $title @var string $body trusted HTML @var bool $wide @var string $nav trusted HTML @var string $logo @var Closure $e */
+/** @var string $title @var string $body trusted HTML @var bool $wide @var string $nav trusted HTML @var string $logo @var string $help @var Closure $e */
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -34,6 +34,22 @@ nav{display:flex;gap:16px;align-items:center;margin:-8px 0 18px;padding-bottom:1
 .alert.ok{border-color:#2e7d32;background:rgba(46,125,50,.1)}.alert.warn{border-color:#b26a00;background:rgba(178,106,0,.1)}.alert.err{border-color:var(--danger);background:rgba(198,40,40,.1)}
 code{background:var(--bg);padding:1px 5px;border-radius:4px}code.big{display:block;padding:10px;font-size:15px;word-break:break-all;user-select:all}
 details{margin:8px 0}summary{cursor:pointer;color:var(--accent)}
+h3{font-size:15px;margin:20px 0 6px}
+.steps{display:flex;gap:6px;list-style:none;padding:0;margin:0 0 20px;font-size:13px;color:var(--muted)}
+.steps li{flex:1;display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;background:var(--bg)}
+.steps li span{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1.5px solid currentColor;font-size:11px;font-weight:700;flex:none}
+.steps li.current{color:var(--fg);font-weight:600;background:rgba(59,186,197,.15)}.steps li.current span{background:var(--accent-strong);border-color:var(--accent-strong);color:#fff}
+.steps li.done{color:var(--accent)}
+.help-card{display:flex;gap:16px;align-items:center;justify-content:space-between;margin:26px 0 0;padding:14px 16px;border-radius:10px;background:rgba(59,186,197,.12);border:1px solid rgba(59,186,197,.5)}
+.help-card p{margin:4px 0 0;font-size:14px}.help-card .button{flex:none;white-space:nowrap}
+@media(max-width:600px){.help-card{flex-direction:column;align-items:stretch}.steps{flex-direction:column}}
+.figure{margin:14px 0}.figure img{width:100%;height:auto;border-radius:12px;border:1px solid var(--line)}
+.info{padding:12px 14px;border-radius:9px;background:var(--bg);margin:12px 0}.info ul,.info ol{margin:6px 0 0;padding-left:20px}
+ol.guide li,ul.examples li{margin:6px 0}ul.examples li{font-style:italic}
+.client{border:1px solid var(--line);border-radius:10px;padding:0 14px;margin:10px 0}.client[open]{padding-bottom:10px}
+.client>summary{padding:12px 0;font-weight:700;color:var(--fg);font-size:15px}.client>summary .muted{font-weight:400}
+ol.guide code.big{margin:6px 0}
+.hint{font-size:13px;color:var(--muted);margin:4px 0 0}
 footer{max-width:560px;margin:18px auto 6vh;text-align:center;font-size:12px;color:var(--muted)}.wide footer{max-width:760px}
 footer a.by{display:inline-flex;align-items:center;gap:6px;color:var(--muted);text-decoration:none}
 footer img{height:16px;background:#fff;border-radius:4px;padding:2px 5px}
@@ -48,7 +64,7 @@ footer img{height:16px;background:#fff;border-radius:4px;padding:2px 5px}
 </main>
 <footer>
   <a class="by" href="https://sidefyn.ch/?ref=any-mail-mcp" target="_blank" rel="noopener">open source by <img src="<?= $e($logo) ?>" alt="sidefyn" width="44" height="16"></a>
-  · <a href="mailto:info@sidefyn.ch?subject=any-mail-mcp">help with setup</a>
+  · <a href="<?= $e($help) ?>">Guide &amp; help</a>
 </footer>
 </body>
 </html>

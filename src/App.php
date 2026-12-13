@@ -44,7 +44,7 @@ final class App
             Http::json($oauth->protectedResourceMetadata($base));
         }
 
-        if ($route === '/setup' || $route === '/admin' || str_starts_with($route, '/admin/')) {
+        if ($route === '/setup' || $route === '/help' || $route === '/admin' || str_starts_with($route, '/admin/')) {
             Admin\Admin::handle($cfg, $oauth, $base, $route);
         }
         match ($route) {

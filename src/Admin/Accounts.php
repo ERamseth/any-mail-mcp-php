@@ -9,6 +9,7 @@ use AnyMailMcp\I18n;
 use AnyMailMcp\Mail\Imap;
 use AnyMailMcp\Mail\Smtp;
 use AnyMailMcp\Setup\Autodetect;
+use AnyMailMcp\Setup\ProviderHints;
 use Throwable;
 
 /**
@@ -60,6 +61,7 @@ final class Accounts
         $this->ui->page('Add mailbox', 'account-start', [
             'error' => $error, 'email' => $this->ui->post('email'), 'name' => $this->ui->post('name'),
             'language' => $this->ui->post('language') ?: 'en', 'languages' => I18n::LANGUAGES,
+            'first' => $this->ui->cfg->accounts() === [], 'hints' => ProviderHints::all(),
         ], $error ? 400 : 200);
     }
 
@@ -84,7 +86,7 @@ final class Accounts
         $notice = $found !== null
             ? [['ok', 'Server settings found via ' . $found['source'] . '. Check them and click "Test and save".']]
             : [['warn', 'No settings found automatically. Your mail provider\'s help pages list them (look for "IMAP" and "SMTP").']];
-        $this->showForm($acc, true, $notice);
+        $this->showForm($acc, true, $notice, ProviderHints::for($email, $acc['imap']['host'], $acc['smtp']['host']));
     }
 
     private function edit(array $stored): never
@@ -115,7 +117,7 @@ final class Accounts
         }
         // Keep what was typed (incl. a new password) for the next attempt.
         $this->ui->session->set(self::DRAFT, $acc);
-        $this->showForm($acc, $stored === null, $notice);
+        $this->showForm($acc, $stored === null, $notice, ProviderHints::for($acc['email'], $acc['imap']['host'], $acc['smtp']['host']));
     }
 
     private function remove(string $email): never
@@ -216,13 +218,18 @@ final class Accounts
         $this->ui->cfg->save();
     }
 
-    /** @param list<array{0: string, 1: string}> $notice */
-    private function showForm(array $acc, bool $isNew, array $notice = []): never
+    /**
+     * @param list<array{0: string, 1: string}> $notice
+     * @param list<array> $hints provider-specific advice (app passwords etc.)
+     */
+    private function showForm(array $acc, bool $isNew, array $notice = [], array $hints = []): never
     {
+        $failed = in_array('err', array_column($notice, 0), true);
         $this->ui->page(($isNew ? 'Add ' : '') . $acc['email'], 'account-form', [
             'acc' => $acc, 'isNew' => $isNew, 'notice' => $notice, 'languages' => I18n::LANGUAGES,
+            'hints' => $hints, 'failed' => $failed,
             'action' => $this->ui->url('/admin/account' . ($isNew ? '' : '?email=' . rawurlencode($acc['email']))),
             'sameSmtpPassword' => $acc['smtp']['password'] === $acc['imap']['password'],
-        ], array_filter($notice, fn ($n) => $n[0] === 'err') !== [] && $this->ui->post('action') === 'save' ? 400 : 200);
+        ], $failed && $this->ui->post('action') === 'save' ? 400 : 200);
     }
 }
