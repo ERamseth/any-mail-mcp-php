@@ -6,6 +6,10 @@ Pure PHP: it runs on the same web hosting as your mailboxes. No Node, no Docker,
 
 Gmail and Outlook have ready-made AI connectors; self-hosted mailboxes don't. any-mail-mcp fills that gap with plain IMAP/SMTP, so it works with any standard mail server (Plesk, cPanel, DirectAdmin, ISPConfig, Mailcow, Postfix/Dovecot …). The big providers work too.
 
+<p align="center"><img src="assets/how-it-works.svg" alt="Claude or ChatGPT talks to any-mail-mcp on your web space, which reads and writes mail in your mailboxes over IMAP and SMTP." width="720"></p>
+
+<p align="center"><img src="docs/screenshots/overview.png" alt="Admin overview: mailboxes with unread counts, who may use them, the connector URL" width="760"></p>
+
 ## What it does
 
 - Remote MCP server with OAuth 2.1 (dynamic client registration) – add it in claude.ai or ChatGPT by pasting one URL
@@ -17,6 +21,21 @@ Gmail and Outlook have ready-made AI connectors; self-hosted mailboxes don't. an
 - Read, search, threads, flags, folders, drafts, send/reply/forward with attachments, calendar invites, signatures
 - Safe by default: drafts instead of sending, every write permission switchable, approvals for e-mails to new recipients, action log (details below)
 - Setup in the browser: upload the ZIP, open the site, enter your mail address – servers are detected automatically
+
+## Screenshots
+
+<table>
+<tr>
+<td width="50%"><a href="docs/screenshots/approvals.png"><img src="docs/screenshots/approvals.png" alt="Approval of an e-mail to a new recipient"></a><br><b>Approvals</b> – e-mails to new recipients wait for a person</td>
+<td width="50%"><a href="docs/screenshots/activity.png"><img src="docs/screenshots/activity.png" alt="Activity log"></a><br><b>Activity</b> – everything the AI did, per mailbox and person</td>
+</tr>
+<tr>
+<td><a href="docs/screenshots/stats.png"><img src="docs/screenshots/stats.png" alt="Usage statistics"></a><br><b>Statistics</b> – who uses it, with which app</td>
+<td><a href="docs/screenshots/signature-editor.png"><img src="docs/screenshots/signature-editor.png" alt="Visual signature editor"></a><br><b>Signatures</b> – visual editor, logo, rotating variants</td>
+</tr>
+</table>
+
+<sub>Demo data: Acme Studio and all names and addresses are made up.</sub>
 
 ## Requirements
 

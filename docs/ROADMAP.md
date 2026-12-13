@@ -39,7 +39,7 @@ Origin: private single-installation server (v1.4). This repo is a fresh, generic
 - [x] Run the test suite in CI (GitHub Actions service container with GreenMail)
 - [x] Release workflow: ZIP with `vendor/` included (push a `v*` tag)
 - [x] Docs: install, update, security notes, nginx, FAQ in the in-app guide
-- [ ] Screenshots in the README
+- [x] Screenshots in the README (demo data)
 - [x] Review history for personal data before going public
 
 ## Phase 5 – Migrate sidefyn's own installation
