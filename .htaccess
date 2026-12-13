@@ -11,11 +11,13 @@ DirectoryIndex index.php
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
+    # OAuth discovery documents are served by the app (must come before the dotfile rule).
+    RewriteRule ^\.well-known/(oauth-|openid-) index.php [L]
+
     # Never serve code, dependencies, data or tooling directly.
     RewriteRule ^(src|vendor|data|tests|docs|bin|scripts)(/|$) - [F,L]
-    RewriteRule (^|/)\. - [F,L]
+    RewriteRule (^|/)\.(?!well-known/acme-challenge/) - [F,L]
     RewriteRule \.(md|lock|json|xml|dist|sh)$ - [F,L]
-    RewriteRule ^\.well-known/ index.php [L]
 
     # Everything else goes to the front controller.
     RewriteCond %{REQUEST_FILENAME} !-f
