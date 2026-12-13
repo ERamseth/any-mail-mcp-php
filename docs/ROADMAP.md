@@ -15,19 +15,19 @@ Origin: private single-installation server (v1.4). This repo is a fresh, generic
 - [x] CLI `bin/amm` (admin password, accounts, connection test, tokens) until the web setup exists
 - [x] PHPUnit: unit tests + integration tests against GreenMail + full HTTP connector flow
 
-## Phase 2 – Setup wizard (`setup.php`)
-- [ ] Requirement check (PHP version, extensions, writable data dir, data dir not web-readable, HTTPS)
-- [ ] Admin password
-- [ ] Add account: e-mail + password → server autodetect (Thunderbird ISPDB, autoconfig.<domain>, SRV records RFC 6186, MX guess) → live connection test (IMAP + SMTP)
-- [ ] Folder detection (Sent/Drafts/Trash via SPECIAL-USE)
-- [ ] Locks itself after completion
+## Phase 2 – Setup wizard (`/setup`) ✅
+- [x] Requirement check (PHP version, extensions, writable data dir, data dir not web-readable, HTTPS)
+- [x] Admin password
+- [x] Add account: e-mail + password → server autodetect (autoconfig.<domain>, /.well-known/autoconfig, Thunderbird ISPDB, ISPDB of the MX provider, SRV records RFC 6186/8314, host-name guess) → live connection test (IMAP + SMTP)
+- [x] Folder detection (Sent/Drafts/Trash) shown in the connection test
+- [x] Locks itself after completion; an unfinished setup locks after one hour (reopen by deleting data/admin.php)
 
 ## Phase 3 – Admin area
-- [ ] Accounts (add/edit/test/remove), permissions per account (send, move, delete, folders)
+- [x] Accounts (add/edit/test/remove), permissions per account (send, move, delete, folders)
 - [ ] Signature editor with logo upload and live preview
-- [ ] "Connect" page: URL to copy + steps for claude.ai, Claude Desktop/Code, ChatGPT
+- [x] "Connect" page: URL to copy + steps for claude.ai, Claude Desktop/Code, ChatGPT
 - [ ] Action log (what was sent/moved/deleted, by which client)
-- [ ] Active connections: list and revoke OAuth tokens
+- [x] Active connections: list and revoke OAuth clients; create/delete static access tokens; change admin password
 
 ## Phase 4 – Hardening and release
 - [ ] CSRF protection, strict CSP, security headers

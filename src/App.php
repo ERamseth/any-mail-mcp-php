@@ -45,6 +45,9 @@ final class App
             Http::json($oauth->protectedResourceMetadata($base));
         }
 
+        if ($route === '/setup' || $route === '/admin' || str_starts_with($route, '/admin/')) {
+            (new Admin\Admin($cfg, $oauth, $base))->handle($route);
+        }
         match ($route) {
             '/oauth/register' => (function () use ($oauth, $base) { self::cors(); $oauth->register($base); })(),
             '/oauth/authorize' => $oauth->authorize($base),
@@ -60,9 +63,12 @@ final class App
         self::cors();
         $method = Http::method();
         if ($method === 'GET' && !str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'text/event-stream')) {
+            if (!$cfg->isInstalled()) {
+                Http::redirect($base . '/setup');
+            }
             Http::html(Page::render('any-mail-mcp is running',
-                '<p>Add this address as a custom connector in Claude or ChatGPT:</p><p><code>' . Http::e($base) . '/mcp</code></p>'
-                . ($cfg->isInstalled() ? '' : '<p>Setup is not finished yet: set an admin password and add a mailbox.</p>')));
+                '<p>Add this address as a custom connector in Claude or ChatGPT:</p><p><code class="big">' . Http::e($base) . '/mcp</code></p>'
+                . '<p><a href="' . Http::e($base) . '/admin">Admin area</a></p>'));
         }
         if ($method !== 'POST') {
             header('Allow: POST');

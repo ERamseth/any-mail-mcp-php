@@ -1,0 +1,142 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp\Admin;
+
+use AnyMailMcp\Config;
+use AnyMailMcp\FileStore;
+use AnyMailMcp\Http;
+
+/**
+ * Admin login session: random cookie (HttpOnly, SameSite=Strict, Secure on HTTPS), stored hashed in
+ * data/admin.php with a CSRF token and pending flash messages. Also remembers when setup started.
+ */
+final class Session
+{
+    public const COOKIE = 'amm_admin';
+    private const TTL = 8 * 3600;
+
+    private ?string $id = null;
+    private ?array $record = null;
+
+    public function __construct(private readonly Config $cfg, private readonly FileStore $store)
+    {
+    }
+
+    public static function forConfig(Config $cfg): self
+    {
+        return new self($cfg, new FileStore($cfg->dataDir . '/admin.php'));
+    }
+
+    public function store(): FileStore
+    {
+        return $this->store;
+    }
+
+    public function valid(): bool
+    {
+        if ($this->record !== null) {
+            return true;
+        }
+        $id = $_COOKIE[self::COOKIE] ?? null;
+        if (!is_string($id) || !preg_match('/^[a-f0-9]{64}$/', $id)) {
+            return false;
+        }
+        $rec = $this->store->transaction(function (array &$d) use ($id): ?array {
+            foreach ($d['sessions'] ?? [] as $k => $s) {
+                if ($s['exp'] < time()) {
+                    unset($d['sessions'][$k]);
+                }
+            }
+            $key = hash('sha256', $id);
+            if (!isset($d['sessions'][$key])) {
+                return null;
+            }
+            $d['sessions'][$key]['exp'] = time() + self::TTL;
+            return $d['sessions'][$key];
+        });
+        if ($rec === null) {
+            return false;
+        }
+        $this->id = $id;
+        $this->record = $rec;
+        return true;
+    }
+
+    public function start(): void
+    {
+        $id = bin2hex(random_bytes(32));
+        $rec = ['exp' => time() + self::TTL, 'csrf' => bin2hex(random_bytes(32)), 'flash' => []];
+        $this->store->transaction(function (array &$d) use ($id, $rec): void {
+            $d['sessions'][hash('sha256', $id)] = $rec;
+        });
+        $this->id = $id;
+        $this->record = $rec;
+        $this->cookie($id, time() + self::TTL);
+    }
+
+    public function end(): void
+    {
+        if ($this->id !== null) {
+            $key = hash('sha256', $this->id);
+            $this->store->transaction(function (array &$d) use ($key): void {
+                unset($d['sessions'][$key]);
+            });
+        }
+        $this->cookie('', time() - 3600);
+        $this->id = $this->record = null;
+    }
+
+    /** Ends every admin session (after a password change). */
+    public function endAll(): void
+    {
+        $this->store->transaction(function (array &$d): void {
+            $d['sessions'] = [];
+        });
+    }
+
+    public function csrf(): string
+    {
+        return (string) ($this->record['csrf'] ?? '');
+    }
+
+    public function checkCsrf(): bool
+    {
+        $t = $_POST['csrf'] ?? null;
+        return is_string($t) && $this->csrf() !== '' && hash_equals($this->csrf(), $t);
+    }
+
+    public function flash(string $kind, string $message): void
+    {
+        $key = hash('sha256', (string) $this->id);
+        $this->store->transaction(function (array &$d) use ($key, $kind, $message): void {
+            if (isset($d['sessions'][$key])) {
+                $d['sessions'][$key]['flash'][] = [$kind, $message];
+            }
+        });
+    }
+
+    /** @return list<array{0: string, 1: string}> */
+    public function takeFlash(): array
+    {
+        $key = hash('sha256', (string) $this->id);
+        return $this->store->transaction(function (array &$d) use ($key): array {
+            $f = $d['sessions'][$key]['flash'] ?? [];
+            if (isset($d['sessions'][$key])) {
+                $d['sessions'][$key]['flash'] = [];
+            }
+            return $f;
+        });
+    }
+
+    private function cookie(string $value, int $expires): void
+    {
+        setcookie(self::COOKIE, $value, [
+            'expires' => $expires,
+            'path' => Http::basePath() . '/',
+            'secure' => Http::isHttps($this->cfg),
+            'httponly' => true,
+            'samesite' => 'Strict',
+        ]);
+    }
+}
