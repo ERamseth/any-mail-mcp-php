@@ -1,5 +1,5 @@
 <?php
-/** @var string $title @var string $body trusted HTML @var bool $wide @var string $nav trusted HTML @var string $logo @var string $help @var Closure $e */
+/** @var string $title @var string $body trusted HTML @var bool $wide @var string $nav trusted HTML @var string $me trusted HTML @var string $logo @var string $help @var Closure $e */
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -35,15 +35,15 @@ nav.top .tabs a{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;
 nav.top .tabs a:hover{background:var(--bg);color:var(--fg)}
 nav.top .tabs a.on{background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);font-weight:600}
 nav.top svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-nav.top .me{display:flex;align-items:center;gap:4px;margin-left:auto}
-nav.top a.who{display:inline-flex;align-items:center;gap:7px;padding:3px 10px 3px 3px;border:1px solid var(--line);border-radius:999px;color:var(--fg);text-decoration:none;font-size:13.5px;max-width:220px}
-nav.top a.who:hover,nav.top a.who.on{border-color:var(--accent)}
-nav.top .who-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-nav.top .avatar{width:24px;height:24px;flex:none;border-radius:50%;background:var(--accent);color:#fff;display:inline-grid;place-items:center;font-size:12px;font-weight:700}
-nav.top .role{font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);padding:1px 6px;border-radius:999px}
-nav.top button.signout{background:none;color:var(--muted);padding:7px;border-radius:8px;display:inline-grid;place-items:center}
-nav.top button.signout:hover{background:var(--bg);color:var(--fg)}
-nav.top.many .tabs a{padding:7px 8px;gap:5px;font-size:13.5px}nav.top.many .tabs a svg{display:none}nav.top.many a.who .who-name{display:none}nav.top.many a.who{padding-right:6px}
+header .me{display:flex;align-items:center;gap:2px;margin-left:auto;font-weight:400;letter-spacing:0}header .me svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}header a.who{background:var(--card)}
+header a.who{display:inline-flex;align-items:center;gap:7px;padding:3px 10px 3px 3px;border:1px solid var(--line);border-radius:999px;color:var(--fg);text-decoration:none;font-size:13.5px;max-width:220px}
+header a.who:hover,header a.who.on{border-color:var(--accent)}
+header .who-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header .avatar{width:24px;height:24px;flex:none;border-radius:50%;background:var(--accent);color:#fff;display:inline-grid;place-items:center;font-size:12px;font-weight:700}
+header .role{font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);padding:1px 6px;border-radius:999px}
+header button.signout{background:none;color:var(--muted);padding:7px;border-radius:8px;display:inline-grid;place-items:center}
+header button.signout:hover{background:var(--bg);color:var(--fg)}
+nav.top.many .tabs a{padding:7px 9px;gap:6px}nav.top.many .tabs a svg{display:none}
 nav.top .count-badge{background:#c77700;color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:1px 6px;margin-left:2px}
 .approval{border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.approval-head{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:space-between;margin-bottom:8px}
 .small-alert{font-size:13.5px;padding:7px 10px;margin:6px 0}
@@ -103,7 +103,7 @@ footer img{height:16px;width:auto;display:block}
 </style>
 </head>
 <body<?= $wide ? ' class="wide"' : '' ?>>
-<header class="brand"><span class="dot"></span>any-mail-mcp</header>
+<header class="brand"><span class="dot"></span>any-mail-mcp<?= $me ?? '' ?></header>
 <main>
 <?= $nav ?>
 <h1><?= $e($title) ?></h1>

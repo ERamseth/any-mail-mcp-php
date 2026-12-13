@@ -106,13 +106,14 @@ final class Ui
      */
     public function page(string $title, string $template, array $vars = [], int $status = 200): never
     {
-        $nav = $flash = '';
+        $nav = $flash = $me = '';
         if ($this->session->valid()) {
             $nav = View::render('admin/nav', ['ui' => $this]);
+            $me = View::render('admin/me', ['ui' => $this]);
             $flash = View::render('admin/flash', ['flash' => $this->session->takeFlash()]);
         }
         $body = $flash . View::render('admin/' . $template, $vars + ['ui' => $this]);
-        Http::html(Page::render($title, $body, true, $nav), $status);
+        Http::html(Page::render($title, $body, true, $nav, $me), $status);
     }
 
     public function message(string $title, string $text, int $status = 200): never

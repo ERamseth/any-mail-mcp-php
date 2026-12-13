@@ -9,10 +9,11 @@ final class Page
     /**
      * @param string $body trusted HTML
      * @param string $nav  trusted HTML shown above the body (admin navigation, messages)
+     * @param string $me   trusted HTML in the header, top right (signed-in person)
      */
-    public static function render(string $title, string $body, bool $wide = false, string $nav = ''): string
+    public static function render(string $title, string $body, bool $wide = false, string $nav = '', string $me = ''): string
     {
-        return View::render('layout', ['title' => $title, 'body' => $body, 'wide' => $wide, 'nav' => $nav,
+        return View::render('layout', ['title' => $title, 'body' => $body, 'wide' => $wide, 'nav' => $nav, 'me' => $me,
             'logo' => Http::basePath() . '/assets/sidefyn.png', 'help' => Http::basePath() . '/help']);
     }
 }
