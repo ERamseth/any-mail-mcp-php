@@ -5,16 +5,20 @@ $labels = ['en' => 'English', 'de' => 'Deutsch'];
 <div class="info"><b>What you need</b>
   <ol>
     <li>The <b>e-mail address</b> you want Claude to use.</li>
-    <li>Its <b>password</b> – for Gmail, iCloud, Yahoo and others a special <b>app password</b> (see below).</li>
+    <li>Its normal <b>mailbox password</b>.</li>
   </ol>
   The server settings (IMAP and SMTP) are looked up automatically. You can check them in the next step.</div>
+<details open>
+  <summary>Mail on your own domain (Plesk, cPanel, Infomaniak, Hostpoint …)</summary>
+  <?= $view('partials/hosting-tips') ?>
+</details>
 <details>
-  <summary>Gmail, iCloud, Outlook, GMX …: what to do first</summary>
+  <summary>Gmail, iCloud, Outlook, GMX …</summary>
+  <p class="muted">These work too, but Claude and ChatGPT already have their own connectors for some of them. If you use one here, do this first:</p>
   <?php foreach ($hints as $h): ?>
   <p><b><?= $e($h['provider']) ?>:</b> <?= $e($h['hint']) ?>
     <?php if ($h['url']): ?><a href="<?= $e($h['url']) ?>" target="_blank" rel="noopener">Open settings</a><?php endif ?></p>
   <?php endforeach ?>
-  <p><b>Your own domain / web hosting</b> (e.g. Plesk, cPanel, Infomaniak, Hostpoint): the normal mailbox password works.</p>
 </details>
 <?php if ($error): ?><div class="alert err"><?= $e($error) ?></div><?php endif ?>
 <form method="post" action="<?= $e($ui->url('/admin/account')) ?>">
@@ -22,7 +26,7 @@ $labels = ['en' => 'English', 'de' => 'Deutsch'];
   <input type="hidden" name="action" value="detect">
   <label for="email">E-mail address</label>
   <input id="email" type="email" name="email" value="<?= $e($email) ?>" autocomplete="off" placeholder="you@example.com" required>
-  <label for="pw">Password of this mailbox <span class="muted">(or app password)</span></label>
+  <label for="pw">Password of this mailbox <span class="muted"></span></label>
   <input id="pw" type="password" name="password" autocomplete="new-password" required>
   <p class="hint">Stored encrypted on your server. It is never shown again or sent to Claude.</p>
   <label for="name">Your name, as recipients see it</label>

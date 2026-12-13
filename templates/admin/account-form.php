@@ -68,6 +68,9 @@ IMAP is for reading, SMTP for sending.</p>
   </div>
 </form>
 
+<?php if ($failed && $hints === []): ?>
+<div class="info"><b>Tips for mail on your own domain</b><?= $view('partials/hosting-tips') ?></div>
+<?php endif ?>
 <?php if ($failed): ?>
 <?= $view('partials/help-card', ['base' => $ui->base, 'context' => 'The connection does not work yet? Common causes: a missing app password, IMAP switched off at the provider, or a typo in the server name.']) ?>
 <?php endif ?>

@@ -1,12 +1,13 @@
 <?php /** @var string $base @var list<array> $hints @var Closure $e @var Closure $view */ ?>
-<p>any-mail-mcp connects <b>Claude</b> (and other AI apps) with your own e-mail mailbox. You install it once on your web space;
+<p>any-mail-mcp connects <b>Claude</b> and <b>ChatGPT</b> with e-mail on <b>your own domain</b> – the mailboxes at your web hosting
+(Plesk, cPanel, Infomaniak, Hostpoint, your own mail server …), for which there is no ready-made connector. You install it once on your web space;
 afterwards Claude can read, search and draft e-mails for you – only in the mailboxes you add, and only with the permissions you choose.</p>
 <?= $view('partials/how-it-works', ['base' => $base]) ?>
 
 <h2>What you need</h2>
 <ul>
   <li>Web space with <b>PHP 8.2 or newer</b> and <b>HTTPS</b> – for example a subdomain like <code>mail-ai.your-domain.ch</code>.</li>
-  <li>The <b>e-mail address and password</b> of the mailbox (for some providers an app password, see below).</li>
+  <li>The <b>e-mail address and password</b> of the mailbox – the same your mail app uses.</li>
   <li>A <b>Claude</b> account (Free allows one custom connector) – or <b>ChatGPT</b> with custom MCP servers / developer mode.</li>
 </ul>
 
@@ -21,6 +22,10 @@ afterwards Claude can read, search and draft e-mails for you – only in the mai
 <h2>2. Add a mailbox</h2>
 <p>Enter the address and password; the server settings are found automatically. Then choose what Claude may do –
 without the <b>send</b> permission Claude only writes drafts, which you send yourself.</p>
+<h3>Mail on your own domain</h3>
+<?= $view('partials/hosting-tips') ?>
+<h3>Gmail, iCloud, Outlook, Yahoo, GMX</h3>
+<p class="muted">They work too, but need some preparation:</p>
 <?php foreach ($hints as $h): ?>
 <p><b><?= $e($h['provider']) ?>:</b> <?= $e($h['hint']) ?>
   <?php if ($h['url']): ?><a href="<?= $e($h['url']) ?>" target="_blank" rel="noopener">Open settings</a><?php endif ?></p>
@@ -38,7 +43,7 @@ without the <b>send</b> permission Claude only writes drafts, which you send you
 
 <h2>Troubleshooting</h2>
 <details><summary>"IMAP: … authentication failed"</summary><p>Wrong password, or the provider needs an app password / IMAP switched on (see above).</p></details>
-<details><summary>"Cannot connect … check host, port, firewall"</summary><p>Check the server name and port. Some hosts block outgoing connections on port 465/587 – ask your hosting provider.</p></details>
+<details><summary>"Cannot connect … check host, port, firewall and certificate"</summary><p>Most often a certificate that does not match the server name – try the server name your host shows in the mail settings (see above). Otherwise check the port. Some hosts block outgoing connections on port 465/587 – ask your hosting provider.</p></details>
 <details><summary>Claude says the connector failed</summary><p>The URL must end with <code>/mcp</code>, use HTTPS on the normal port (no <code>:8443</code> etc.) and be reachable from the internet. Open the URL in your browser: you should see "any-mail-mcp is running". "You already have a connector with this URL": it is already added – remove it first to change it.</p></details>
 <details><summary>ChatGPT has no "Add custom MCP server"</summary><p>Switch on Developer mode under Settings → Apps → Advanced settings, then reload. In company workspaces an admin may have to allow custom MCP servers.</p></details>
 <details><summary>Setup says "locked"</summary><p>Delete <code>admin.php</code> in the <code>data</code> folder with your hosting file manager and reload.</p></details>
