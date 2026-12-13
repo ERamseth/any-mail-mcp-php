@@ -1,0 +1,72 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp\Mail;
+
+use AnyMailMcp\Account;
+use AnyMailMcp\I18n;
+use AnyMailMcp\UserError;
+
+/** Answers calendar invitations (iMIP REPLY) found in a message. */
+final class Invites
+{
+    public function __construct(private readonly MailService $mail, private readonly Outbox $outbox)
+    {
+    }
+
+    public function respond(array $acc, string $folder, int $uid, string $response, ?string $comment, bool $send): array
+    {
+        $map = ['accept' => 'ACCEPTED', 'decline' => 'DECLINED', 'tentative' => 'TENTATIVE'];
+        if (!isset($map[$response])) {
+            throw new UserError('response must be accept, decline or tentative');
+        }
+        if ($send) {
+            Account::requirePermission($acc, 'send', 'Sending');
+        }
+        $im = $this->mail->imap($acc);
+        $m = $im->fetch($folder, $uid);
+        $inv = self::find($im, $folder, $uid, $im->body($m));
+        if ($inv === null) {
+            throw new UserError('No calendar invitation found in this message');
+        }
+        if ($inv['method'] !== 'REQUEST') {
+            throw new UserError('This message is a calendar ' . ($inv['method'] ?: 'object') . ', not an invitation (REQUEST)');
+        }
+        $org = $inv['organizer'];
+        if (!filter_var($org, FILTER_VALIDATE_EMAIL)) {
+            $org = (string) (($m->replyTo() ?? $m->from())?->email() ?? '');
+        }
+        $org = Mime::address($org);
+        $verb = I18n::t($acc['language'], 'invite.' . $response);
+        $c = [
+            'to' => [$org], 'cc' => [], 'bcc' => [],
+            'subject' => $verb . ': ' . $inv['summary'],
+            'body' => $verb . ': ' . $inv['summary'] . ($comment ? "\n\n" . $comment : ''),
+            'html' => null,
+            'attachments' => [['name' => 'invite.ics', 'mime' => 'text/calendar; method=REPLY; charset=UTF-8',
+                'data' => Invite::reply($inv, $acc['email'], $map[$response], $comment)]],
+        ];
+        $out = ['invite' => Invite::public($inv), 'response' => $map[$response], 'organizer' => $org];
+        if ($send) {
+            return $out + $this->outbox->sendMessage($acc, $c);
+        }
+        return $out + $this->outbox->saveDraft($acc, $c) + ['note' => 'Saved as a draft. Call again with send true (after the user approved) to send it.'];
+    }
+
+    /** Parsed invitation from the message body or an .ics attachment, or null. */
+    public static function find(Imap $im, string $folder, int $uid, array $body): ?array
+    {
+        if ($body['calendar'] !== '' && ($i = Invite::parse($body['calendar']))) {
+            return $i;
+        }
+        foreach ($body['attachments'] as $att) {
+            if (preg_match('/\.ics$/i', $att['name']) || str_starts_with($att['mime_type'], 'text/calendar')) {
+                $p = $im->part($folder, $uid, $att['section'], 2_000_000);
+                if ($i = Invite::parse($p['data'])) {
+                    return $i;
+                }
+            }
+        }
+        return null;
+    }
+}

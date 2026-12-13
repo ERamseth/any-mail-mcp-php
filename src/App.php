@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace AnyMailMcp;
 
-use AnyMailMcp\Mail\MailService;
 use AnyMailMcp\Mail\Signature;
 use Throwable;
 
@@ -85,8 +84,7 @@ final class App
         }
         @set_time_limit(120);
         $crypto = new Crypto($cfg->dataDir);
-        $mail = new MailService($cfg, $crypto, new Signature($cfg->dataDir . '/signature-assets', $base));
-        $response = (new McpServer(new Tools($mail)))->handle($payload);
+        $response = (new McpServer(Tools::create($cfg, $crypto, $base)))->handle($payload);
         if ($response === null) {
             http_response_code(202);
             exit;

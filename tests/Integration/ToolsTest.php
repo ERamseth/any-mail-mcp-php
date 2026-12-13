@@ -4,8 +4,6 @@ declare(strict_types=1);
 namespace AnyMailMcp\Tests\Integration;
 
 use AnyMailMcp\Crypto;
-use AnyMailMcp\Mail\MailService;
-use AnyMailMcp\Mail\Signature;
 use AnyMailMcp\Tools;
 use AnyMailMcp\UserError;
 use PHPUnit\Framework\Attributes\Depends;
@@ -45,7 +43,7 @@ final class ToolsTest extends TestCase
 
     private static function toolsFor(\AnyMailMcp\Config $cfg): Tools
     {
-        return new Tools(new MailService($cfg, new Crypto($cfg->dataDir), new Signature($cfg->dataDir . '/signature-assets', 'https://mail.example.test')));
+        return Tools::create($cfg, new Crypto($cfg->dataDir), 'https://mail.example.test');
     }
 
     private function call(string $tool, array $args = []): array
