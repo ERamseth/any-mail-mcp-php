@@ -14,6 +14,8 @@ use AnyMailMcp\Mail\Signature;
  */
 final class Signatures
 {
+    /** A line with only this splits the text and HTML fields into variants; one is picked at random per e-mail. */
+    public const NEXT = '<!-- next variant -->';
     private const MAX_LOGO_BYTES = 512_000;
     private const LOGO_TYPES = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
 
@@ -47,7 +49,8 @@ final class Signatures
         $this->ui->page('Signature – ' . $email, 'signature', [
             'acc' => $acc, 'sig' => $sig, 'error' => $error, 'isAdmin' => $this->ui->isAdmin(), 'uses' => $uses,
             'logoUrl' => $logo !== null ? $signature->assetUrl($logo) : null,
-            'preview' => $this->preview($sig, $signature),
+            'previews' => array_values(array_filter(array_map(fn ($v) => $this->preview($v + $sig, $signature),
+                $sig['variants'] !== [] ? array_map(fn ($v) => ['text' => $v['text'] ?? null, 'html' => $v['html'] ?? null], $sig['variants']) : [['text' => $sig['text'], 'html' => $sig['html']]]))),
             'personal' => $personal,
             'personalPreview' => $personal !== null ? $this->preview(['text' => $personal['text'], 'html' => $personal['html']] + $sig, $signature) : null,
         ], $error ? 400 : 200);
@@ -81,8 +84,11 @@ final class Signatures
         $raw = is_array($all[$acc['email']] ?? null) ? $all[$acc['email']] : [];
         $old = Account::normalize($raw + ['email' => $acc['email']])['signature'];
 
-        $text = trim(str_replace("\r\n", "\n", $this->ui->post('text')));
-        $html = trim($this->ui->post('html'));
+        $texts = self::split(str_replace("\r\n", "\n", $this->ui->post('text')));
+        $htmls = self::split($this->ui->post('html'));
+        if (count($texts) > 1 && count($htmls) > 1 && count($texts) !== count($htmls)) {
+            return 'The text has ' . count($texts) . ' variants, the HTML ' . count($htmls) . '. Use the same number, or only split the HTML.';
+        }
         $images = $old['images'];
 
         $upload = $_FILES['logo'] ?? null;
@@ -93,19 +99,31 @@ final class Signatures
             }
             $images['logo'] = $stored;
         }
+        $variants = [];
+        for ($i = 0, $n = max(count($texts), count($htmls)); $i < $n; $i++) {
+            // One text for several HTML variants: each plain-text version is made from its HTML instead.
+            $text = count($texts) === $n ? $texts[$i] : '';
+            $html = $htmls[$i] ?? '';
+            if ($this->ui->post('remove_logo') !== '') {
+                $html = str_replace(['<img src="cid:logo" alt="" height="40" style="height:40px">', 'cid:logo'], '', $html);
+            }
+            // With a logo but no own HTML: build a simple HTML signature, which the user can then edit.
+            if ($html === '' && $text !== '' && isset($images['logo']) && $this->ui->post('remove_logo') === '') {
+                $html = self::buildHtml($text);
+            }
+            if ($text !== '' || $html !== '') {
+                $variants[] = ['text' => $text !== '' ? $text : null, 'html' => $html !== '' ? $html : null];
+            }
+        }
         if ($this->ui->post('remove_logo') !== '') {
             unset($images['logo']);
-            $html = str_replace(['<img src="cid:logo" alt="" height="40" style="height:40px">', 'cid:logo'], '', $html);
         }
-        // With a logo but no own HTML: build a simple HTML signature, which the user can then edit.
-        if ($html === '' && isset($images['logo'])) {
-            $html = self::buildHtml($text);
-        }
+        $single = count($variants) === 1 ? $variants[0] : ['text' => null, 'html' => null];
 
         $raw['signature'] = [
-            'text' => $text !== '' ? $text : null,
-            'html' => $html !== '' ? $html : null,
-            'variants' => $this->ui->post('replace_variants') !== '' ? [] : $old['variants'],
+            'text' => $single['text'],
+            'html' => $single['html'],
+            'variants' => count($variants) > 1 ? $variants : [],
             'images' => $images,
             'images_mode' => $this->ui->post('images_mode') === 'embed' ? 'embed' : 'link',
         ];
@@ -113,8 +131,16 @@ final class Signatures
         $this->ui->cfg->set('accounts', $all);
         $this->ui->cfg->save();
         $this->cleanupAssets();
-        $this->ui->session->flash('ok', 'Signature saved. It is added to new e-mails, replies and forwards from ' . $acc['email'] . '.');
+        $this->ui->session->flash('ok', (count($variants) > 1 ? count($variants) . ' signature variants saved – one is picked at random per e-mail. They are added' : 'Signature saved. It is added') . ' to new e-mails, replies and forwards from ' . $acc['email'] . '.');
         $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
+    }
+
+    /** @return list<string> the parts of a field split at lines with only self::NEXT (one part without it) */
+    public static function split(string $value): array
+    {
+        $value = str_replace("\r\n", "\n", $value);
+        $parts = preg_split('/^[ \t]*' . preg_quote(self::NEXT, '/') . '[ \t]*$/m', $value) ?: [$value];
+        return array_map('trim', $parts);
     }
 
     /** @return array{0: ?string, 1: ?string} stored file name, or null and an error text */

@@ -96,6 +96,7 @@ table.log td{font-size:13.5px}.nowrap{white-space:nowrap}tr.failed td{background
 .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}.filters select{width:auto;margin:0}.filters label.check{margin:0}
 textarea{width:100%;min-height:120px;font:13px/1.45 ui-monospace,Menlo,monospace;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--fg);box-sizing:border-box}
 .sig-preview{border:1px solid var(--line);border-radius:9px;padding:14px;background:#fff;color:#222;font:14px/1.45 Arial,sans-serif;overflow:auto}
+.sig-preview td,.sig-preview th{border:0;background:none}
 .hint{font-size:13px;color:var(--muted);margin:4px 0 0}
 footer{max-width:560px;margin:18px auto 6vh;text-align:center;font-size:12px;color:var(--muted)}.wide footer{max-width:760px}
 footer a.by{display:inline-flex;align-items:center;gap:6px;color:var(--muted);text-decoration:none}
