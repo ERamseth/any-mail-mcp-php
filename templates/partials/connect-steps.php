@@ -8,7 +8,7 @@
     <li>Open <a href="https://claude.ai" target="_blank" rel="noopener">claude.ai</a> or the Claude desktop app.</li>
     <li>Click <b>Customize</b> → <b>Connectors</b> → <b>+ Add</b> → <b>Add custom connector</b>.</li>
     <li>Paste this URL: <code class="big"><?= $e($mcpUrl) ?></code> Name: <code>Mail</code>. Click <b>Add</b>.</li>
-    <li>Click <b>Connect</b> (or "Sign in"). A page of this site opens: enter your <b>admin password</b> → <b>Allow access</b>.</li>
+    <li>Click <b>Connect</b> (or "Sign in"). A page of this site opens: sign in with <b>your e-mail and password</b> → <b>Allow access</b>.</li>
     <li>Done. The connector works on the web, in the desktop app and on your phone. In a chat, "Mail" must be switched on in the <b>+</b> menu under connectors.</li>
   </ol>
   <p class="muted">Free plans can add one custom connector. Team and Enterprise: an owner adds the connector for the organization first; then everyone clicks Connect in Customize → Connectors.
@@ -23,7 +23,7 @@
     <li>Open <a href="https://chatgpt.com" target="_blank" rel="noopener">chatgpt.com</a> → <b>Plugins</b> → <b>+</b> → <b>Add custom MCP server</b>.</li>
     <li>Name: <code>Mail</code>. URL: <code class="big"><?= $e($mcpUrl) ?></code></li>
     <li>Authentication: <b>OAuth</b>. Tick <b>I understand and want to continue</b> → <b>Create as a plugin</b>.</li>
-    <li><b>Install</b> the new plugin. A page of this site opens: enter your <b>admin password</b> → <b>Allow access</b>.</li>
+    <li><b>Install</b> the new plugin. A page of this site opens: sign in with <b>your e-mail and password</b> → <b>Allow access</b>.</li>
     <li>In a new chat type <b>@</b> and choose <b>Mail</b>.</li>
   </ol>
   <p class="muted"><a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt" target="_blank" rel="noopener">OpenAI help article</a></p>
@@ -33,7 +33,7 @@
   <summary>Claude Code <span class="muted">– terminal</span></summary>
   <ol class="guide">
     <li>Run: <code class="big">claude mcp add --transport http mail <?= $e($mcpUrl) ?></code></li>
-    <li>Start Claude Code, type <code>/mcp</code>, choose <b>mail</b> → <b>Authenticate</b>, then sign in with the admin password in the browser.</li>
+    <li>Start Claude Code, type <code>/mcp</code>, choose <b>mail</b> → <b>Authenticate</b>, then sign in with your e-mail and password in the browser.</li>
   </ol>
 </details>
 

@@ -10,11 +10,12 @@ use RuntimeException;
  * so it prints nothing even if a misconfigured web server executes it).
  *
  * Shape:
- *   admin_password_hash  string|null   set by the setup wizard
+ *   users                array         people and their mailboxes, see Users
+ *   admin_password_hash  string|null   only in installations from before Users; migrated on first request
  *   public_url           string|null   override for the base URL (default: detected per request)
  *   trust_proxy          bool          honour X-Forwarded-Proto / -Host from a reverse proxy
  *   oauth_redirect_hosts string[]      hosts that OAuth clients may redirect to
- *   api_tokens           array         [sha256(token) => ['name' => ..., 'created' => ts]]
+ *   api_tokens           array         [sha256(token) => ['name' => ..., 'created' => ts, 'user' => id]]
  *   accounts             array         [email => account], see Account::normalize()
  */
 final class Config
@@ -93,7 +94,8 @@ final class Config
 
     public function isInstalled(): bool
     {
-        return is_string($this->data['admin_password_hash'] ?? null) && $this->data['admin_password_hash'] !== '';
+        return ($this->data['users'] ?? []) !== []
+            || (is_string($this->data['admin_password_hash'] ?? null) && $this->data['admin_password_hash'] !== '');
     }
 
     /** @return array<string, array> accounts keyed by lower-case e-mail */

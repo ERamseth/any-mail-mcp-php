@@ -1,0 +1,278 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp;
+
+/**
+ * People who use this installation, stored in config under "users":
+ *
+ *   id => [
+ *     name, login (e-mail, lower case), role: admin|user,
+ *     password_hash  null until the invitation was accepted
+ *     invite_hash, invite_exp   one-time invitation link (sha256 of the token)
+ *     mailboxes      list of mailbox addresses this person may use through Claude/ChatGPT
+ *     signatures     [mailbox => [text, html]]  personal signature per mailbox (falls back to the mailbox signature)
+ *     created
+ *   ]
+ *
+ * Admins manage mailboxes, people and settings; everyone (admins too) uses only the mailboxes assigned to them.
+ */
+final class Users
+{
+    public const ROLES = ['admin', 'user'];
+    public const INVITE_TTL = 7 * 86400;
+    /** Login of the account created from a pre-1.0 single admin password. */
+    public const LEGACY_ADMIN = 'admin';
+
+    public function __construct(private readonly Config $cfg)
+    {
+    }
+
+    /** @return array<string, array> id => normalized user */
+    public function all(): array
+    {
+        $out = [];
+        foreach ((array) $this->cfg->get('users', []) as $id => $u) {
+            if (is_array($u)) {
+                $out[(string) $id] = self::normalize($u);
+            }
+        }
+        uasort($out, fn ($a, $b) => [$a['role'] !== 'admin', strtolower($a['name'])] <=> [$b['role'] !== 'admin', strtolower($b['name'])]);
+        return $out;
+    }
+
+    public function get(?string $id): ?array
+    {
+        return $id === null ? null : ($this->all()[$id] ?? null);
+    }
+
+    public function idByLogin(string $login): ?string
+    {
+        $login = strtolower(trim($login));
+        foreach ($this->all() as $id => $u) {
+            if ($login !== '' && $u['login'] === $login) {
+                return $id;
+            }
+        }
+        return null;
+    }
+
+    /** id of the user if login and password match, else null (constant-time-ish: always runs one password_verify). */
+    public function verify(string $login, string $password): ?string
+    {
+        $id = $this->idByLogin($login);
+        $hash = $id !== null ? $this->get($id)['password_hash'] : null;
+        if ($hash === null) {
+            password_hash($password, PASSWORD_DEFAULT); // same cost as a real check, so unknown logins are not faster
+            return null;
+        }
+        return password_verify($password, $hash) ? $id : null;
+    }
+
+    public static function passwordProblem(string $pw, string $repeat): ?string
+    {
+        return match (true) {
+            mb_strlen($pw) < 12 => 'The password needs at least 12 characters.',
+            $pw !== $repeat => 'The two passwords differ.',
+            default => null,
+        };
+    }
+
+    public static function loginProblem(string $login): ?string
+    {
+        return filter_var($login, FILTER_VALIDATE_EMAIL) || $login === self::LEGACY_ADMIN ? null : 'Please enter a valid e-mail address.';
+    }
+
+    /** Creates a person; returns [id, invite token] (token null when a password is given). */
+    public function create(string $name, string $login, string $role, array $mailboxes, ?string $password = null): array
+    {
+        $login = strtolower(trim($login));
+        if ($this->idByLogin($login) !== null) {
+            throw new UserError($login . ' already has an account.');
+        }
+        $id = bin2hex(random_bytes(6));
+        $users = (array) $this->cfg->get('users', []);
+        $users[$id] = ['name' => trim($name) ?: $login, 'login' => $login, 'role' => in_array($role, self::ROLES, true) ? $role : 'user',
+            'password_hash' => $password !== null ? password_hash($password, PASSWORD_DEFAULT) : null,
+            'mailboxes' => array_values(array_unique($mailboxes)), 'signatures' => [], 'created' => time()];
+        $this->cfg->set('users', $users);
+        $token = $password === null ? $this->setInvite($id) : null;
+        $this->cfg->save();
+        return [$id, $token];
+    }
+
+    /** New one-time link to set a (new) password; the old password keeps working until it is used. */
+    public function newInvite(string $id): string
+    {
+        $token = $this->setInvite($id);
+        $this->cfg->save();
+        return $token;
+    }
+
+    private function setInvite(string $id): string
+    {
+        $token = bin2hex(random_bytes(24));
+        $this->change($id, fn (array &$u) => [$u['invite_hash'], $u['invite_exp']] = [hash('sha256', $token), time() + self::INVITE_TTL]);
+        return $token;
+    }
+
+    public function idByInvite(string $token): ?string
+    {
+        if (!preg_match('/^[a-f0-9]{48}$/D', $token)) {
+            return null;
+        }
+        $hash = hash('sha256', $token);
+        foreach ($this->all() as $id => $u) {
+            if ($u['invite_hash'] !== null && hash_equals($u['invite_hash'], $hash) && $u['invite_exp'] > time()) {
+                return $id;
+            }
+        }
+        return null;
+    }
+
+    public function setPassword(string $id, string $password): void
+    {
+        $this->change($id, function (array &$u) use ($password): void {
+            $u['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
+            $u['invite_hash'] = $u['invite_exp'] = null;
+        });
+        $this->cfg->save();
+    }
+
+    /** @param array{name?: string, login?: string, role?: string, mailboxes?: list<string>} $fields */
+    public function update(string $id, array $fields): void
+    {
+        if (isset($fields['login'])) {
+            $fields['login'] = strtolower(trim($fields['login']));
+            $other = $this->idByLogin($fields['login']);
+            if ($other !== null && $other !== $id) {
+                throw new UserError($fields['login'] . ' already has an account.');
+            }
+        }
+        if (isset($fields['role']) && $fields['role'] !== 'admin' && $this->isLastAdmin($id)) {
+            throw new UserError('At least one admin is needed.');
+        }
+        $this->change($id, function (array &$u) use ($fields): void {
+            foreach (['name', 'login', 'role'] as $k) {
+                if (isset($fields[$k])) {
+                    $u[$k] = $fields[$k];
+                }
+            }
+            if (isset($fields['mailboxes'])) {
+                $u['mailboxes'] = array_values(array_unique($fields['mailboxes']));
+            }
+        });
+        $this->cfg->save();
+    }
+
+    /** Personal signature of a person for one mailbox; null text and html removes it. */
+    public function setSignature(string $id, string $mailbox, ?string $text, ?string $html): void
+    {
+        $this->change($id, function (array &$u) use ($mailbox, $text, $html): void {
+            if ($text === null && $html === null) {
+                unset($u['signatures'][$mailbox]);
+            } else {
+                $u['signatures'][$mailbox] = ['text' => $text, 'html' => $html];
+            }
+        });
+        $this->cfg->save();
+    }
+
+    public function remove(string $id): void
+    {
+        if ($this->isLastAdmin($id)) {
+            throw new UserError('At least one admin is needed.');
+        }
+        $users = (array) $this->cfg->get('users', []);
+        unset($users[$id]);
+        $this->cfg->set('users', $users);
+        $this->cfg->save();
+    }
+
+    /** Gives (or takes away) one mailbox to/from a set of people. */
+    public function setMailboxUsers(string $mailbox, array $ids): void
+    {
+        $users = (array) $this->cfg->get('users', []);
+        foreach ($users as $id => &$u) {
+            $list = array_values(array_diff((array) ($u['mailboxes'] ?? []), [$mailbox]));
+            if (in_array((string) $id, $ids, true)) {
+                $list[] = $mailbox;
+            }
+            $u['mailboxes'] = $list;
+            if (!in_array((string) $id, $ids, true)) {
+                unset($u['signatures'][$mailbox]);
+            }
+        }
+        unset($u);
+        $this->cfg->set('users', $users);
+        $this->cfg->save();
+    }
+
+    /** @return list<string> ids of the people who may use a mailbox */
+    public function usersOf(string $mailbox): array
+    {
+        return array_keys(array_filter($this->all(), fn ($u) => in_array($mailbox, $u['mailboxes'], true)));
+    }
+
+    /** @return list<string> mailboxes a person may use (only those that still exist) */
+    public function mailboxesOf(array $user): array
+    {
+        return array_values(array_intersect($user['mailboxes'], array_keys($this->cfg->accounts())));
+    }
+
+    public function isLastAdmin(string $id): bool
+    {
+        $admins = array_keys(array_filter($this->all(), fn ($u) => $u['role'] === 'admin'));
+        return $admins === [$id];
+    }
+
+    /** Turns the single admin password of older installations into an admin account with access to every mailbox. */
+    public function migrateLegacy(): void
+    {
+        $hash = $this->cfg->get('admin_password_hash');
+        if (!is_string($hash) || $hash === '' || $this->cfg->get('users', []) !== []) {
+            return;
+        }
+        $this->cfg->set('users', [self::LEGACY_ADMIN => [
+            'name' => 'Admin', 'login' => self::LEGACY_ADMIN, 'role' => 'admin', 'password_hash' => $hash,
+            'mailboxes' => array_keys($this->cfg->accounts()), 'signatures' => [], 'created' => time(),
+        ]]);
+        $this->cfg->set('admin_password_hash', null);
+        $this->cfg->save();
+    }
+
+    /** @param callable(array &$user): mixed $fn */
+    private function change(string $id, callable $fn): void
+    {
+        $users = (array) $this->cfg->get('users', []);
+        if (!isset($users[$id])) {
+            throw new UserError('Unknown person.');
+        }
+        $u = self::normalize($users[$id]);
+        $fn($u);
+        $users[$id] = $u;
+        $this->cfg->set('users', $users);
+    }
+
+    private static function normalize(array $u): array
+    {
+        $sigs = [];
+        foreach ((array) ($u['signatures'] ?? []) as $mb => $s) {
+            if (is_array($s)) {
+                $sigs[(string) $mb] = ['text' => is_string($s['text'] ?? null) && $s['text'] !== '' ? $s['text'] : null,
+                    'html' => is_string($s['html'] ?? null) && $s['html'] !== '' ? $s['html'] : null];
+            }
+        }
+        return [
+            'name' => (string) ($u['name'] ?? ''),
+            'login' => strtolower((string) ($u['login'] ?? '')),
+            'role' => in_array($u['role'] ?? null, self::ROLES, true) ? $u['role'] : 'user',
+            'password_hash' => is_string($u['password_hash'] ?? null) ? $u['password_hash'] : null,
+            'invite_hash' => is_string($u['invite_hash'] ?? null) ? $u['invite_hash'] : null,
+            'invite_exp' => (int) ($u['invite_exp'] ?? 0),
+            'mailboxes' => array_values(array_map('strtolower', array_filter((array) ($u['mailboxes'] ?? []), 'is_string'))),
+            'signatures' => $sigs,
+            'created' => (int) ($u['created'] ?? 0),
+        ];
+    }
+}

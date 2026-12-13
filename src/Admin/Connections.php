@@ -3,7 +3,12 @@ declare(strict_types=1);
 
 namespace AnyMailMcp\Admin;
 
-/** Connected OAuth apps (remove) and static access tokens (create, delete). */
+use AnyMailMcp\Users;
+
+/**
+ * Connected apps (sign out) and static access tokens (create, delete).
+ * Everyone manages their own; admins see and can end everyone's connections.
+ */
 final class Connections
 {
     public function __construct(private readonly Ui $ui)
@@ -13,25 +18,32 @@ final class Connections
     public function handle(): never
     {
         $ui = $this->ui;
+        $me = $ui->userId();
+        $scope = $ui->isAdmin() ? null : $me;
         $newToken = null;
         if ($ui->isPost()) {
             $id = $ui->post('id');
+            $owner = $ui->post('user');
             switch ($ui->post('action')) {
                 case 'revoke':
-                    $ui->oauth->revokeClient($id);
-                    $ui->session->flash('ok', 'Connection removed. That app has to sign in again.');
+                    if ($scope === null || $owner === $me) {
+                        $ui->oauth->revokeClient($id, $owner);
+                        $ui->session->flash('ok', 'Signed out. That app has to sign in again.');
+                    }
                     break;
                 case 'delete_token':
-                    $this->updateTokens(function (array &$t) use ($id): void {
-                        unset($t[$id]);
+                    $this->updateTokens(function (array &$t) use ($id, $scope): void {
+                        if (isset($t[$id]) && ($scope === null || ($t[$id]['user'] ?? Users::LEGACY_ADMIN) === $scope)) {
+                            unset($t[$id]);
+                        }
                     });
                     $ui->session->flash('ok', 'Token deleted.');
                     break;
                 case 'create_token':
                     $newToken = 'amm_' . bin2hex(random_bytes(24));
                     $name = mb_substr(trim($ui->post('name')), 0, 60) ?: 'token';
-                    $this->updateTokens(function (array &$t) use ($newToken, $name): void {
-                        $t[hash('sha256', $newToken)] = ['name' => $name, 'created' => time()];
+                    $this->updateTokens(function (array &$t) use ($newToken, $name, $me): void {
+                        $t[hash('sha256', $newToken)] = ['name' => $name, 'created' => time(), 'user' => $me];
                     });
                     break;
             }
@@ -39,10 +51,15 @@ final class Connections
                 $ui->redirect('/admin/connections');
             }
         }
+        $tokens = array_filter((array) $ui->cfg->get('api_tokens', []),
+            fn ($t) => $scope === null || ($t['user'] ?? Users::LEGACY_ADMIN) === $scope);
         $ui->page('Connections', 'connections', [
-            'clients' => $ui->oauth->clients(),
-            'tokens' => (array) $ui->cfg->get('api_tokens', []),
+            'clients' => $ui->oauth->clients($scope),
+            'tokens' => $tokens,
             'newToken' => $newToken,
+            'names' => array_map(fn ($u) => $u['name'], $ui->users->all()),
+            'showPerson' => $scope === null && count($ui->users->all()) > 1,
+            'mcpUrl' => $ui->url('/mcp'),
         ]);
     }
 

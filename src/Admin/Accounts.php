@@ -112,6 +112,7 @@ final class Accounts
                 array_unshift($notice, ['err', 'The connection test failed. Fix the settings, or tick "Save anyway".']);
             } else {
                 $this->persist($acc);
+                $this->ui->users->setMailboxUsers($acc['email'], $this->postedAccess());
                 (new MailboxStatus($this->ui->cfg, $this->crypto))->check($acc);
                 $this->ui->session->set(self::DRAFT, null);
                 $this->ui->session->flash('ok', 'Saved ' . $acc['email'] . '.');
@@ -136,11 +137,19 @@ final class Accounts
         unset($all[$email]);
         $this->ui->cfg->set('accounts', $all);
         $this->ui->cfg->save();
+        $this->ui->users->setMailboxUsers($email, []);
         $this->ui->session->flash('ok', 'Removed ' . $email . '. No mail was deleted.');
         $this->ui->redirect('/admin');
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** @return list<string> ids of the people ticked under "Who can use this mailbox" */
+    private function postedAccess(): array
+    {
+        $posted = is_array($_POST['access'] ?? null) ? array_map('strval', array_keys($_POST['access'])) : [];
+        return array_values(array_intersect($posted, array_keys($this->ui->users->all())));
+    }
 
     /** The account the posted form edits: the session draft (same address) or the stored account. */
     private function draftFor(?array $stored): ?array
@@ -238,6 +247,9 @@ final class Accounts
         $this->ui->page(($isNew ? 'Add ' : '') . $acc['email'], 'account-form', [
             'acc' => $acc, 'isNew' => $isNew, 'notice' => $notice, 'languages' => I18n::LANGUAGES,
             'hints' => $hints, 'failed' => $failed,
+            'people' => array_map(fn ($u) => $u['name'] . ' (' . $u['login'] . ')', $this->ui->users->all()),
+            'access' => isset($_POST['access']) || ($this->ui->isPost() && $this->ui->post('action') === 'save') ? $this->postedAccess()
+                : ($isNew ? [$this->ui->userId()] : $this->ui->users->usersOf($acc['email'])),
             'activity' => $isNew ? [] : (new ActivityLog($this->ui->cfg->dataDir))->recent($acc['email'], false, 8),
             'action' => $this->ui->url('/admin/account' . ($isNew ? '' : '?email=' . rawurlencode($acc['email']))),
             'sameSmtpPassword' => $acc['smtp']['password'] === $acc['imap']['password'],

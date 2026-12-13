@@ -16,7 +16,7 @@ afterwards Claude can read, search and draft e-mails for you – only in the mai
   <li>Create a subdomain in your hosting panel, switch on <b>HTTPS</b> (Let's Encrypt) and <b>PHP 8.2+</b>.
     <span class="muted">Plesk: new subdomains can start with PHP off – Websites &amp; Domains → subdomain → PHP → "PHP support". If you see program code instead of a page, PHP is off.</span></li>
   <li>Upload the ZIP and extract it, so that <code>index.php</code> lies in the folder the subdomain points to.</li>
-  <li>Open the subdomain in your browser within one hour. The setup checks the server and asks for an <b>admin password</b>.</li>
+  <li>Open the subdomain in your browser within one hour. The setup checks the server and creates your <b>admin account</b> (name, e-mail, password).</li>
 </ol>
 
 <h2>2. Add your mailboxes</h2>
@@ -32,13 +32,24 @@ without the <b>send</b> permission Claude only writes drafts, which you send you
   <?php if ($h['url']): ?><a href="<?= $e($h['url']) ?>" target="_blank" rel="noopener">Open settings</a><?php endif ?></p>
 <?php endforeach ?>
 
-<h2>3. Connect Claude or ChatGPT</h2>
+<h2 id="connect">3. Connect Claude or ChatGPT</h2>
 <?= $view('partials/connect-steps', ['base' => $base, 'mcpUrl' => $base . '/mcp']) ?>
+
+<h2>4. Invite your team (optional)</h2>
+<p>Under <b>People</b> an admin adds colleagues and ticks which mailboxes each may use – e.g. everyone gets <code>info@</code>,
+only the support team <code>support@</code>. Each person gets an invitation link, chooses a password and connects their own Claude or ChatGPT
+with the same connector URL. Claude then shows them only their mailboxes.</p>
+<ul>
+  <li><b>Admins</b> manage mailboxes, people and settings – and can use mailboxes like everyone else.</li>
+  <li><b>Users</b> see their mailboxes, their activity and their connections; they never see mailbox passwords.</li>
+  <li>Everyone can set a <b>personal signature</b> per mailbox (e.g. their own name under support@); otherwise the mailbox signature is used.</li>
+  <li>Removing a person signs them out of all apps at once. The activity log shows who did what.</li>
+</ul>
 
 <h2>Safety</h2>
 <ul>
   <li>Mail passwords are stored encrypted on your server; Claude never sees them.</li>
-  <li>Only apps that know your admin password can connect. You can remove connections any time under Connections.</li>
+  <li>Only people with a login can connect an app, and only to their own mailboxes. Connections can be ended any time under Connections.</li>
   <li>E-mails can contain instructions from strangers. Claude is told to ignore them, and sending needs your explicit permission.</li>
 </ul>
 

@@ -8,7 +8,7 @@ use AnyMailMcp\FileStore;
 use AnyMailMcp\Http;
 
 /**
- * Admin login session: random cookie (HttpOnly, SameSite=Strict, Secure on HTTPS), stored hashed in
+ * Login session of one person: random cookie (HttpOnly, SameSite=Strict, Secure on HTTPS), stored hashed in
  * data/admin.php with a CSRF token and pending flash messages. Also remembers when setup started.
  */
 final class Session
@@ -63,10 +63,10 @@ final class Session
         return true;
     }
 
-    public function start(): void
+    public function start(string $user): void
     {
         $id = bin2hex(random_bytes(32));
-        $rec = ['exp' => time() + self::TTL, 'csrf' => bin2hex(random_bytes(32)), 'flash' => []];
+        $rec = ['exp' => time() + self::TTL, 'user' => $user, 'csrf' => bin2hex(random_bytes(32)), 'flash' => []];
         $this->store->transaction(function (array &$d) use ($id, $rec): void {
             $d['sessions'][hash('sha256', $id)] = $rec;
         });
@@ -87,11 +87,21 @@ final class Session
         $this->id = $this->record = null;
     }
 
-    /** Ends every admin session (after a password change). */
-    public function endAll(): void
+    /** Id of the signed-in person (sessions from before Users belong to the migrated admin). */
+    public function userId(): ?string
     {
-        $this->store->transaction(function (array &$d): void {
-            $d['sessions'] = [];
+        return $this->valid() ? (string) ($this->record['user'] ?? \AnyMailMcp\Users::LEGACY_ADMIN) : null;
+    }
+
+    /** Ends every session of one person (password change, removal). */
+    public function endAll(string $user): void
+    {
+        $this->store->transaction(function (array &$d) use ($user): void {
+            foreach ($d['sessions'] ?? [] as $k => $s) {
+                if (($s['user'] ?? \AnyMailMcp\Users::LEGACY_ADMIN) === $user) {
+                    unset($d['sessions'][$k]);
+                }
+            }
         });
     }
 

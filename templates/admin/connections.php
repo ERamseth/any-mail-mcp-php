@@ -1,28 +1,32 @@
 <?php
-/** @var array<string, array> $clients @var array<string, array> $tokens @var ?string $newToken @var AnyMailMcp\Admin\Ui $ui @var Closure $e */
+/** @var list<array> $clients @var array<string, array> $tokens @var ?string $newToken @var array<string, string> $names @var bool $showPerson @var string $mcpUrl
+ *  @var AnyMailMcp\Admin\Ui $ui @var Closure $e */
 $date = fn (?int $t) => $t ? date('Y-m-d H:i', $t) : '–';
 $button = fn (array $fields, string $label) => '<form method="post" class="inline">' . $ui->csrf()
     . implode('', array_map(fn ($k, $v) => '<input type="hidden" name="' . $e($k) . '" value="' . $e($v) . '">', array_keys($fields), $fields))
     . '<button class="danger">' . $e($label) . '</button></form>';
+$who = fn (string $id) => $showPerson ? '<div class="muted">' . $e($names[$id] ?? 'removed person') . '</div>' : '';
 ?>
+<p class="muted">Connector URL for Claude and ChatGPT: <code><?= $e($mcpUrl) ?></code> – <a href="<?= $e($ui->url('/help')) ?>#connect">how to connect</a></p>
 <h2>Connected apps</h2>
-<p class="muted">Apps that signed in with the admin password (OAuth).</p>
+<p class="muted"><?= $showPerson ? 'Apps people signed in to with their login (OAuth).' : 'Apps you signed in to with your login (OAuth).' ?></p>
 <?php if ($clients === []): ?>
 <p class="muted">None yet.</p>
 <?php else: ?>
 <table>
-<?php foreach ($clients as $id => $c): ?>
+<?php foreach ($clients as $c): ?>
   <tr>
     <td><?= $e($c['name']) ?><div class="muted"><?= $e($c['redirect_host']) ?></div></td>
-    <td class="muted">added <?= $date($c['created']) ?><br>used <?= $date($c['last_used']) ?></td>
-    <td><?= $button(['action' => 'revoke', 'id' => $id], 'Remove') ?></td>
+    <td><?= $who($c['user']) ?></td>
+    <td class="muted">used <?= $date($c['last_used']) ?></td>
+    <td><?= $button(['action' => 'revoke', 'id' => $c['id'], 'user' => $c['user']], 'Sign out') ?></td>
   </tr>
 <?php endforeach ?>
 </table>
 <?php endif ?>
 
 <h2>Access tokens</h2>
-<p class="muted">For clients without OAuth support. Send as header <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+<p class="muted">For tools without OAuth (n8n, scripts). Send as header <code>Authorization: Bearer &lt;token&gt;</code>. A token sees the same mailboxes as its owner.</p>
 <?php if ($newToken): ?>
 <div class="alert ok">New token – copy it now, it is shown only once:</div>
 <code class="big"><?= $e($newToken) ?></code>
@@ -32,6 +36,7 @@ $button = fn (array $fields, string $label) => '<form method="post" class="inlin
 <?php foreach ($tokens as $hash => $t): ?>
   <tr>
     <td><?= $e($t['name'] ?? 'token') ?></td>
+    <td><?= $who((string) ($t['user'] ?? AnyMailMcp\Users::LEGACY_ADMIN)) ?></td>
     <td class="muted">created <?= $date((int) ($t['created'] ?? 0)) ?></td>
     <td><?= $button(['action' => 'delete_token', 'id' => (string) $hash], 'Delete') ?></td>
   </tr>

@@ -21,6 +21,7 @@ final class App
         $route = Http::route();
         $base = Http::baseUrl($cfg);
         $oauth = OAuth::forConfig($cfg);
+        (new Users($cfg))->migrateLegacy();
 
         if (str_starts_with($route, '/signature-assets/')) {
             self::asset($cfg, substr($route, strlen('/signature-assets/')));
@@ -44,7 +45,7 @@ final class App
             Http::json($oauth->protectedResourceMetadata($base));
         }
 
-        if ($route === '/setup' || $route === '/help' || $route === '/admin' || str_starts_with($route, '/admin/')) {
+        if ($route === '/setup' || $route === '/help' || $route === '/invite' || $route === '/admin' || str_starts_with($route, '/admin/')) {
             Admin\Admin::handle($cfg, $oauth, $base, $route);
         }
         match ($route) {
@@ -83,8 +84,9 @@ final class App
         }
         @set_time_limit(120);
         $crypto = new Crypto($cfg->dataDir);
-        $app = str_starts_with($who, 'api:') ? 'Token "' . substr($who, 4) . '"' : ($oauth->clients()[$who]['name'] ?? 'App');
-        $response = (new McpServer(Tools::create($cfg, $crypto, $base), new ActivityLog($cfg->dataDir), $app))->handle($payload);
+        $user = (new Users($cfg))->get($who['user']);
+        $log = new ActivityLog($cfg->dataDir);
+        $response = (new McpServer(Tools::create($cfg, $crypto, $base, $user), $log, $who['app'], $who['user'], $user['name'] ?? null))->handle($payload);
         if ($response === null) {
             http_response_code(202);
             exit;

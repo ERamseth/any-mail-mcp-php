@@ -14,6 +14,7 @@ Gmail and Outlook have ready-made AI connectors; self-hosted mailboxes don't. an
 - Any IMAP/SMTP mail server – built for self-hosted and web-hosting mail
 - Multiple mailboxes per installation (info@, support@, personal …), one connector URL for all, permissions and signature per mailbox
 - Admin area: mailbox status with unread counts, activity log of everything the AI did, signature editor with logo upload
+- Teams: everyone signs in with their own login and connects their own Claude/ChatGPT; admins decide who may use which mailbox; personal signatures per mailbox; invitation links instead of shared passwords
 - Read, search, threads, flags, folders, drafts, send/reply/forward with attachments, calendar invites, signatures
 - Safe by default: drafts instead of sending, every write permission switchable, action log
 - Setup in the browser: upload the ZIP, open the site, enter your mail address – servers are detected automatically
@@ -27,7 +28,7 @@ PHP 8.2+ with `openssl`, `mbstring`, `json`, `sodium`, `iconv`; optional `curl`,
 1. Create a (sub)domain, e.g. `mail-ai.example.com`, with HTTPS (Let's Encrypt) and **PHP 8.2 or newer switched on**.
    Plesk: new subdomains can start with PHP off – *Websites & Domains → the subdomain → PHP → "PHP support"*. If you see PHP source code instead of a page, PHP is off.
 2. Upload the release ZIP and extract it so that `index.php` sits in the document root (Plesk: set the document root to `<subdomain>/any-mail-mcp` and extract the ZIP in `<subdomain>/`).
-3. Open the site within one hour: it runs a server check, asks for an admin password and helps you add your mailbox.
+3. Open the site within one hour: it runs a server check, creates your admin account and helps you add your mailbox. Invite your team later under People.
 4. Copy the connector URL shown in the admin area into Claude (Settings → Connectors) or ChatGPT.
 
 ## Development

@@ -7,17 +7,52 @@ use AnyMailMcp\Config;
 use AnyMailMcp\Http;
 use AnyMailMcp\OAuth;
 use AnyMailMcp\Page;
+use AnyMailMcp\Users;
 use AnyMailMcp\View;
 
-/** What every admin page needs: config, session, URLs and page rendering. */
+/** What every admin page needs: config, session, the signed-in person, URLs and page rendering. */
 final class Ui
 {
+    public readonly Users $users;
+
     public function __construct(
         public readonly Config $cfg,
         public readonly OAuth $oauth,
         public readonly Session $session,
         public readonly string $base,
     ) {
+        $this->users = new Users($cfg);
+    }
+
+    /** The signed-in person (normalized, see Users) or null. */
+    public function user(): ?array
+    {
+        $id = $this->session->userId();
+        return $id === null ? null : $this->users->get($id);
+    }
+
+    public function userId(): string
+    {
+        return (string) $this->session->userId();
+    }
+
+    public function isAdmin(): bool
+    {
+        return ($this->user()['role'] ?? null) === 'admin';
+    }
+
+    public function requireAdmin(): void
+    {
+        if (!$this->isAdmin()) {
+            $this->message('Admins only', 'Only an admin can open this page.', 403);
+        }
+    }
+
+    /** Mailboxes the signed-in person sees in the admin area: all for admins, their own otherwise. */
+    public function visibleAccounts(): array
+    {
+        $all = $this->cfg->accounts();
+        return $this->isAdmin() ? $all : array_intersect_key($all, array_flip($this->user()['mailboxes'] ?? []));
     }
 
     public function url(string $path): string

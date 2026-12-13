@@ -21,7 +21,7 @@
   <text x="302" y="67" font-size="15" font-weight="700" fill="#294053">any-mail-mcp</text>
   <text x="360" y="92" font-size="12" text-anchor="middle" fill="#6b7a88">on your web space</text>
   <g font-size="12" fill="#294053">
-    <text x="276" y="118">🔒 admin password</text>
+    <text x="276" y="118">🔒 a login per person</text>
     <text x="276" y="138">🔑 mail passwords encrypted</text>
     <text x="276" y="158">✋ you choose what AI may do</text>
   </g>

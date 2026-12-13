@@ -20,9 +20,9 @@ final class ActivityLog
         $this->store = new FileStore($dataDir . '/activity.php');
     }
 
-    public function add(string $app, string $tool, ?string $account, string $details, ?string $error): void
+    public function add(string $app, string $tool, ?string $account, string $details, ?string $error, ?string $user = null, ?string $userName = null): void
     {
-        $entry = ['t' => time(), 'app' => mb_substr($app, 0, 80), 'tool' => $tool, 'account' => $account,
+        $entry = ['t' => time(), 'user' => $user, 'name' => $userName, 'app' => mb_substr($app, 0, 80), 'tool' => $tool, 'account' => $account,
             'details' => mb_substr($details, 0, 300), 'error' => $error === null ? null : mb_substr($error, 0, 300)];
         $this->store->transaction(function (array &$d) use ($entry): void {
             $d['entries'][] = $entry;
@@ -32,13 +32,14 @@ final class ActivityLog
     }
 
     /** @return list<array> newest first */
-    public function recent(?string $account = null, bool $changesOnly = false, int $limit = 200): array
+    public function recent(?string $account = null, bool $changesOnly = false, int $limit = 200, ?string $user = null): array
     {
         $all = $this->store->transaction(fn (array &$d) => $d['entries'] ?? []);
         $out = [];
         for ($i = count($all) - 1; $i >= 0 && count($out) < $limit; $i--) {
-            $e = $all[$i];
-            if (($account === null || $e['account'] === $account) && (!$changesOnly || !in_array($e['tool'], self::READ_TOOLS, true))) {
+            $e = $all[$i] + ['user' => null];
+            if (($account === null || $e['account'] === $account) && ($user === null || $e['user'] === $user)
+                && (!$changesOnly || !in_array($e['tool'], self::READ_TOOLS, true))) {
                 $out[] = $e;
             }
         }

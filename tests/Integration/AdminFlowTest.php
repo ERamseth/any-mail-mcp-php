@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 final class AdminFlowTest extends TestCase
 {
     private const PASSWORD = 'a long admin password';
+    private const ME = ['name' => 'Owner', 'login' => 'owner@example.test'];
 
     private LocalServer $server;
     private string $dataDir;
@@ -63,11 +64,11 @@ final class AdminFlowTest extends TestCase
         $this->assertStringContainsString('sidefyn', $html);
 
         // Each setup response carries a fresh form token (as a browser would submit it).
-        [, , $html] = $this->http('POST', '/setup', ['csrf' => 'wrong', 'password' => self::PASSWORD, 'password2' => self::PASSWORD]);
+        [, , $html] = $this->http('POST', '/setup', self::ME + ['csrf' => 'wrong', 'password' => self::PASSWORD, 'password2' => self::PASSWORD]);
         $this->assertStringContainsString('expired', $html);
-        [, , $html] = $this->http('POST', '/setup', ['csrf' => self::csrf($html), 'password' => 'short', 'password2' => 'short']);
+        [, , $html] = $this->http('POST', '/setup', self::ME + ['csrf' => self::csrf($html), 'password' => 'short', 'password2' => 'short']);
         $this->assertStringContainsString('12 characters', $html);
-        [$st, $h] = $this->http('POST', '/setup', ['csrf' => self::csrf($html), 'password' => self::PASSWORD, 'password2' => self::PASSWORD]);
+        [$st, $h] = $this->http('POST', '/setup', self::ME + ['csrf' => self::csrf($html), 'password' => self::PASSWORD, 'password2' => self::PASSWORD]);
         $this->assertSame(302, $st);
         $this->assertStringEndsWith('/admin/account', $h['location']);
         $this->assertSame(302, $this->http('GET', '/setup')[0], 'setup is closed once installed');
@@ -82,7 +83,10 @@ final class AdminFlowTest extends TestCase
         $this->assertStringContainsString('No settings found', $html);
         $this->assertStringNotContainsString('enc:v1', $html, 'passwords never go back to the browser');
 
-        $form = fn (int $smtpPort) => ['csrf' => $csrf, 'action' => 'save', 'name' => 'Alice', 'language' => 'de',
+        // The new mailbox is pre-ticked for the admin who adds it.
+        $this->assertSame(1, preg_match('~name="access\[([a-z0-9]+)\]" value="1" checked~', $html, $m), 'admin pre-selected');
+        $me = $m[1];
+        $form = fn (int $smtpPort) => ['csrf' => $csrf, 'action' => 'save', 'name' => 'Alice', 'language' => 'de', 'access' => [$me => '1'],
             'imap' => ['host' => TestEnv::HOST, 'port' => 3993, 'encryption' => 'ssl', 'username' => 'alice@example.test', 'skip_cert' => '1'],
             'smtp' => ['host' => TestEnv::HOST, 'port' => $smtpPort, 'encryption' => 'ssl', 'username' => 'alice@example.test', 'skip_cert' => '1', 'same_password' => '1'],
             'permissions' => ['send' => '1']];
@@ -102,7 +106,7 @@ final class AdminFlowTest extends TestCase
         $this->assertStringContainsString('alice@example.test', $html);
         $this->assertStringContainsString('Last step: connect Claude', $html, 'onboarding until an app is connected');
         $this->assertStringContainsString('/mcp', $html);
-        $this->assertStringContainsString('Your mailboxes', $html);
+        $this->assertStringContainsString('Used by: Owner', $html);
         $this->assertStringContainsString('Add another mailbox', $html);
         $this->assertStringContainsString('dot ok', $html, 'status checked after saving');
         $this->assertMatchesRegularExpression('~\d+ unread~', $html);
@@ -140,8 +144,8 @@ final class AdminFlowTest extends TestCase
         // Sign out and in again.
         $this->http('POST', '/admin/logout', ['csrf' => $csrf]);
         $this->assertStringEndsWith('/admin/login', $this->http('GET', '/admin')[1]['location']);
-        $this->assertSame(403, $this->http('POST', '/admin/login', ['password' => 'wrong password!'])[0]);
-        $this->assertSame(302, $this->http('POST', '/admin/login', ['password' => self::PASSWORD])[0]);
+        $this->assertSame(403, $this->http('POST', '/admin/login', ['login' => self::ME['login'], 'password' => 'wrong password!'])[0]);
+        $this->assertSame(302, $this->http('POST', '/admin/login', ['login' => self::ME['login'], 'password' => self::PASSWORD])[0]);
         $this->assertSame(200, $this->http('GET', '/admin')[0]);
     }
 

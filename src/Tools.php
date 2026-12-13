@@ -21,10 +21,13 @@ final class Tools
     ) {
     }
 
-    /** @param string $baseUrl public URL of this installation (signature logos are linked from it) */
-    public static function create(Config $cfg, Crypto $crypto, string $baseUrl): self
+    /**
+     * @param string $baseUrl public URL of this installation (signature logos are linked from it)
+     * @param ?array $user the signed-in person; null gives access to every mailbox
+     */
+    public static function create(Config $cfg, Crypto $crypto, string $baseUrl, ?array $user = null): self
     {
-        $mail = new MailService($cfg, $crypto);
+        $mail = new MailService($cfg, $crypto, $user);
         $outbox = new Outbox($mail, new Signature($cfg->dataDir . '/signature-assets', $baseUrl));
         return new self($mail, $outbox, new Invites($mail, $outbox));
     }

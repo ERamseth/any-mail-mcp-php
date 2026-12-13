@@ -19,15 +19,35 @@ final class MailService
     /** @var array<string, Imap> */
     private array $imap = [];
 
+    /**
+     * @param ?array $user the signed-in person (see Users): only their mailboxes are visible, and their
+     *                     personal signature replaces the mailbox signature. null = all mailboxes (tests, CLI).
+     */
     public function __construct(
         private readonly Config $cfg,
         private readonly Crypto $crypto,
+        private readonly ?array $user = null,
     ) {
+    }
+
+    /** @return array<string, array> the mailboxes this caller may use */
+    private function accounts(): array
+    {
+        $all = $this->cfg->accounts();
+        return $this->user === null ? $all : array_intersect_key($all, array_flip($this->user['mailboxes']));
     }
 
     public function account(string $email): array
     {
-        return Account::withSecrets($this->cfg->account($email), $this->crypto);
+        $acc = $this->accounts()[strtolower(trim($email))] ?? null;
+        if ($acc === null) {
+            throw new UserError('Unknown account "' . $email . '". Use list_accounts to see the mailboxes you can use.');
+        }
+        $personal = $this->user['signatures'][$acc['email']] ?? null;
+        if ($personal !== null) {
+            $acc['signature'] = ['text' => $personal['text'], 'html' => $personal['html'], 'variants' => []] + $acc['signature'];
+        }
+        return Account::withSecrets($acc, $this->crypto);
     }
 
     public function imap(array $acc): Imap
@@ -40,7 +60,7 @@ final class MailService
     public function listAccounts(): array
     {
         $out = [];
-        foreach ($this->cfg->accounts() as $a) {
+        foreach ($this->accounts() as $a) {
             $out[] = ['account' => $a['email'], 'name' => $a['name'], 'language' => $a['language'],
                 'can_send' => $a['permissions']['send'], 'can_move' => $a['permissions']['move'],
                 'can_delete' => $a['permissions']['delete'], 'can_manage_folders' => $a['permissions']['folders']];

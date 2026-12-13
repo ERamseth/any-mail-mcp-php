@@ -7,7 +7,9 @@ use AnyMailMcp\Account;
 use AnyMailMcp\Mail\Signature;
 
 /**
- * Signature editor for one mailbox: plain text, optional HTML, an optional logo.
+ * Signature editor for one mailbox. Admins edit the mailbox signature (text, optional HTML, optional logo);
+ * everyone who uses the mailbox can set a personal signature that replaces it in their own e-mails.
+ *
  * The logo is stored in <data>/signature-assets/ and referenced in the HTML as "cid:logo".
  */
 final class Signatures
@@ -26,18 +28,50 @@ final class Signatures
     {
         $email = strtolower((string) ($_GET['email'] ?? ''));
         $acc = $this->ui->cfg->accounts()[$email] ?? null;
-        if ($acc === null) {
+        $uses = in_array($email, $this->ui->user()['mailboxes'], true);
+        if ($acc === null || (!$uses && !$this->ui->isAdmin())) {
             $this->ui->message('Not found', 'Unknown mailbox.', 404);
         }
-        $error = $this->ui->isPost() ? $this->save($acc) : null;
+        $error = null;
+        if ($this->ui->isPost()) {
+            $error = match (true) {
+                $this->ui->post('action') === 'personal' && $uses => $this->savePersonal($acc),
+                $this->ui->isAdmin() => $this->save($acc),
+                default => 'Only an admin can change the mailbox signature.',
+            };
+        }
         $sig = $this->ui->cfg->accounts()[$email]['signature'];
         $signature = new Signature($this->assetDir, $this->ui->base);
         $logo = isset($sig['images']['logo']) ? $signature->assetPath($sig['images']['logo']) : null;
+        $personal = $this->ui->user()['signatures'][$email] ?? null;
         $this->ui->page('Signature – ' . $email, 'signature', [
-            'acc' => $acc, 'sig' => $sig, 'error' => $error,
+            'acc' => $acc, 'sig' => $sig, 'error' => $error, 'isAdmin' => $this->ui->isAdmin(), 'uses' => $uses,
             'logoUrl' => $logo !== null ? $signature->assetUrl($logo) : null,
             'preview' => $this->preview($sig, $signature),
+            'personal' => $personal,
+            'personalPreview' => $personal !== null ? $this->preview(['text' => $personal['text'], 'html' => $personal['html']] + $sig, $signature) : null,
         ], $error ? 400 : 200);
+    }
+
+    /** The signed-in person's own signature for this mailbox; empty fields go back to the mailbox signature. */
+    private function savePersonal(array $acc): never
+    {
+        $text = trim(str_replace("\r\n", "\n", $this->ui->post('text')));
+        $html = trim($this->ui->post('html'));
+        if ($html === '' && $text !== '' && $this->ui->post('with_logo') !== '' && isset($acc['signature']['images']['logo'])) {
+            $html = self::buildHtml($text);
+        }
+        $this->ui->users->setSignature($this->ui->userId(), $acc['email'], $text !== '' ? $text : null, $html !== '' ? $html : null);
+        $this->ui->session->flash('ok', $text === '' && $html === ''
+            ? 'Personal signature removed – your e-mails use the mailbox signature again.'
+            : 'Your personal signature is saved. It is used in e-mails you write from ' . $acc['email'] . ' with Claude or ChatGPT.');
+        $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
+    }
+
+    private static function buildHtml(string $text): string
+    {
+        return '<div>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) . '</div>'
+            . '<div style="margin-top:8px"><img src="cid:logo" alt="" height="40" style="height:40px"></div>';
     }
 
     /** @return ?string error message, null on success (then redirects) */
@@ -65,8 +99,7 @@ final class Signatures
         }
         // With a logo but no own HTML: build a simple HTML signature, which the user can then edit.
         if ($html === '' && isset($images['logo'])) {
-            $html = '<div>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) . '</div>'
-                . '<div style="margin-top:8px"><img src="cid:logo" alt="" height="40" style="height:40px"></div>';
+            $html = self::buildHtml($text);
         }
 
         $raw['signature'] = [

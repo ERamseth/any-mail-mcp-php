@@ -5,9 +5,10 @@ namespace AnyMailMcp\Admin;
 
 use AnyMailMcp\Http;
 use AnyMailMcp\Setup\Requirements;
+use AnyMailMcp\Users;
 
 /**
- * First-run wizard: server check, then the admin password. Afterwards it hands over to the admin
+ * First-run wizard: server check, then the first admin account (name, e-mail, password). Afterwards it hands over to the admin
  * area to add the first mailbox. An unfinished setup locks itself after WINDOW seconds so a
  * freshly uploaded installation cannot be claimed by a stranger later on.
  */
@@ -18,15 +19,6 @@ final class Setup
 
     public function __construct(private readonly Ui $ui)
     {
-    }
-
-    public static function passwordProblem(string $pw, string $repeat): ?string
-    {
-        return match (true) {
-            mb_strlen($pw) < 12 => 'The password needs at least 12 characters.',
-            $pw !== $repeat => 'The two passwords differ.',
-            default => null,
-        };
     }
 
     public function handle(): never
@@ -46,14 +38,14 @@ final class Setup
         $error = null;
         if ($ui->isPost() && $ready) {
             $cookie = $_COOKIE[self::COOKIE] ?? '';
+            $login = strtolower(trim($ui->post('login')));
             $error = is_string($cookie) && $cookie !== '' && hash_equals($cookie, $ui->post('csrf'))
-                ? self::passwordProblem($ui->post('password'), $ui->post('password2'))
+                ? (Users::loginProblem($login) ?? Users::passwordProblem($ui->post('password'), $ui->post('password2')))
                 : 'The form expired. Please try again.';
             if ($error === null) {
-                $ui->cfg->set('admin_password_hash', password_hash($ui->post('password'), PASSWORD_DEFAULT));
-                $ui->cfg->save();
-                $ui->session->start();
-                $ui->session->flash('ok', 'Admin password saved. Now add your first mailbox.');
+                [$id] = $ui->users->create($ui->post('name'), $login, 'admin', [], $ui->post('password'));
+                $ui->session->start($id);
+                $ui->session->flash('ok', 'Your admin account is ready. Now add your first mailbox.');
                 $ui->redirect('/admin/account');
             }
         }
@@ -63,6 +55,7 @@ final class Setup
         setcookie(self::COOKIE, $token, ['path' => Http::basePath() . '/', 'secure' => Http::isHttps($ui->cfg), 'httponly' => true, 'samesite' => 'Strict']);
         $ui->page('Set up any-mail-mcp', 'setup', [
             'checks' => $checks, 'ready' => $ready, 'error' => $error, 'token' => $token, 'minutesLeft' => (int) ceil($left / 60),
+            'name' => $ui->post('name'), 'login' => $ui->post('login'),
         ], $error ? 400 : 200);
     }
 }

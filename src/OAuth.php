@@ -7,7 +7,7 @@ namespace AnyMailMcp;
  * OAuth 2.1 authorization server for MCP clients (claude.ai, Claude Desktop/Code, ChatGPT):
  * RFC 8414 metadata, RFC 9728 protected-resource metadata, RFC 7591 dynamic client
  * registration, authorization code + PKCE (S256), rotating refresh tokens.
- * The resource owner authenticates with the installation's admin password.
+ * People sign in with their own login (see Users); every token belongs to one person, who only reaches their mailboxes.
  */
 final class OAuth
 {
@@ -65,8 +65,11 @@ final class OAuth
 
     // ---------------------------------------------------------------- token validation
 
-    /** Returns the client id for a valid access token (or "api:<name>" for a static API token), else null. */
-    public function authenticate(?string $token): ?string
+    /**
+     * For a valid access token (OAuth or static API token) of an existing person:
+     * [client => id or "api:<name>", app => display name, user => person id]; else null.
+     */
+    public function authenticate(?string $token): ?array
     {
         if ($token === null || $token === '' || strlen($token) > 200) {
             return null;
@@ -74,22 +77,26 @@ final class OAuth
         $hash = hash('sha256', $token);
         $api = $this->cfg->get('api_tokens', []);
         if (is_array($api) && isset($api[$hash])) {
-            return 'api:' . ($api[$hash]['name'] ?? 'token');
-        }
-        if (!preg_match('/^[a-f0-9]{64}$/D', $token)) {
+            $r = ['client' => 'api:' . ($api[$hash]['name'] ?? 'token'), 'app' => 'Token "' . ($api[$hash]['name'] ?? 'token') . '"',
+                'user' => (string) ($api[$hash]['user'] ?? Users::LEGACY_ADMIN)];
+        } elseif (preg_match('/^[a-f0-9]{64}$/D', $token)) {
+            $r = $this->store->transaction(function (array &$d) use ($hash): ?array {
+                $this->purge($d);
+                $t = $d['tokens'][$hash] ?? null;
+                if (($t['kind'] ?? '') !== 'access') {
+                    return null;
+                }
+                $user = (string) ($t['user'] ?? Users::LEGACY_ADMIN);
+                if (isset($d['clients'][$t['client']])) {
+                    $d['clients'][$t['client']]['last_used'] = time();
+                    $d['clients'][$t['client']]['users'][$user] = time();
+                }
+                return ['client' => $t['client'], 'app' => (string) ($d['clients'][$t['client']]['name'] ?? 'App'), 'user' => $user];
+            });
+        } else {
             return null;
         }
-        return $this->store->transaction(function (array &$d) use ($hash): ?string {
-            $this->purge($d);
-            $t = $d['tokens'][$hash] ?? null;
-            if (($t['kind'] ?? '') !== 'access') {
-                return null;
-            }
-            if (isset($d['clients'][$t['client']])) {
-                $d['clients'][$t['client']]['last_used'] = time();
-            }
-            return $t['client'];
-        });
+        return $r !== null && (new Users($this->cfg))->get($r['user']) !== null ? $r : null;
     }
 
     // ---------------------------------------------------------------- registration (RFC 7591)
@@ -185,8 +192,11 @@ final class OAuth
             . '<p class="muted">After you allow it, you will be sent back to <strong>' . Http::e($host) . '</strong>.</p>'
             . '<form method="post" action="' . Http::e($base) . '/oauth/authorize">'
             . '<input type="hidden" name="nonce" value="' . $nonce . '">'
-            . '<label for="pw">Admin password</label>'
-            . '<input id="pw" type="password" name="password" autocomplete="current-password" autofocus required>'
+            . '<label for="login">Your e-mail</label>'
+            . '<input id="login" type="text" name="login" autocomplete="username" autocapitalize="none" autofocus required>'
+            . '<label for="pw">Password</label>'
+            . '<input id="pw" type="password" name="password" autocomplete="current-password" required>'
+            . '<p class="muted">Use the login you got from your administrator. ' . Http::e($client['name']) . ' will see the mailboxes you have access to.</p>'
             . '<div class="row"><button type="submit" name="decision" value="allow">Allow access</button>'
             . '<button type="submit" name="decision" value="deny" class="secondary" formnovalidate>Deny</button></div></form>';
         $this->page('Connect ' . $client['name'], $body, 200, [$this->origin($keep['redirect_uri'])]);
@@ -218,26 +228,28 @@ final class OAuth
         }
 
         $ip = Http::clientIp($this->cfg);
-        $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
-        $ok = $this->checkPassword($ip, $password);
-        if ($ok !== true) {
-            $this->page('Wrong password', '<p>' . Http::e($ok) . '</p><p><a href="javascript:history.back()">Back</a></p>', 403);
+        $str = fn (string $k) => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
+        [$user, $problem] = $this->checkLogin($ip, $str('login'), $str('password'));
+        if ($user === null) {
+            $this->page('Sign-in failed', '<p>' . Http::e((string) $problem) . '</p><p>Go back in your browser and try again.</p>', 403);
         }
         $this->consumeForm($nonce);
         $code = bin2hex(random_bytes(32));
-        $this->store->transaction(function (array &$d) use ($code, $form, $client): void {
+        $this->store->transaction(function (array &$d) use ($code, $form, $client, $user): void {
             $d['tokens'][hash('sha256', $code)] = [
-                'kind' => 'code', 'exp' => time() + self::CODE_TTL, 'client' => $client['id'],
+                'kind' => 'code', 'exp' => time() + self::CODE_TTL, 'client' => $client['id'], 'user' => $user,
                 'redirect_uri' => $form['redirect_uri'], 'challenge' => $form['code_challenge'],
             ];
         });
         Http::redirect($redirect . $sep . 'code=' . $code . $state . '&iss=' . rawurlencode($base));
     }
 
-    /** true on success, otherwise a message. Rate-limited per IP and globally. */
-    public function checkPassword(string $ip, string $password): true|string
+    /**
+     * Login check, rate-limited per IP and globally.
+     * @return array{0: ?string, 1: ?string} person id, or null and a message
+     */
+    public function checkLogin(string $ip, string $login, string $password): array
     {
-        $hash = (string) $this->cfg->get('admin_password_hash', '');
         $blocked = $this->store->transaction(function (array &$d) use ($ip): bool {
             $this->purge($d);
             $mine = array_filter($d['fails'][$ip] ?? [], fn ($t) => $t > time() - self::FAIL_WINDOW);
@@ -245,16 +257,17 @@ final class OAuth
             return count($mine) >= self::MAX_FAILS || $all >= self::MAX_FAILS * 6;
         });
         if ($blocked) {
-            return 'Too many failed attempts. Try again in 15 minutes.';
+            return [null, 'Too many failed attempts. Try again in 15 minutes.'];
         }
-        if ($hash !== '' && password_verify($password, $hash)) {
-            return true;
+        $id = (new Users($this->cfg))->verify($login, $password);
+        if ($id !== null) {
+            return [$id, null];
         }
         $this->store->transaction(function (array &$d) use ($ip): void {
             $d['fails'][$ip][] = time();
         });
         usleep(random_int(200000, 500000));
-        return 'The admin password is not correct.';
+        return [null, 'E-mail or password is not correct.'];
     }
 
     private function consumeForm(string $nonce): void
@@ -297,7 +310,7 @@ final class OAuth
                     || !hash_equals($c['challenge'], self::b64url(hash('sha256', $verifier, true)))) {
                     return ['error' => 'invalid_grant'];
                 }
-                return $this->issue($d, $clientId);
+                return $this->issue($d, $clientId, (string) ($c['user'] ?? Users::LEGACY_ADMIN));
             }
             if ($grant === 'refresh_token') {
                 $key = hash('sha256', (string) ($p['refresh_token'] ?? ''));
@@ -306,7 +319,7 @@ final class OAuth
                     return ['error' => 'invalid_grant'];
                 }
                 unset($d['tokens'][$key]);
-                return $this->issue($d, $clientId);
+                return $this->issue($d, $clientId, (string) ($r['user'] ?? Users::LEGACY_ADMIN));
             }
             return ['error' => 'unsupported_grant_type'];
         });
@@ -316,13 +329,14 @@ final class OAuth
         Http::json($result, 200, ['Pragma: no-cache']);
     }
 
-    private function issue(array &$d, string $client): array
+    private function issue(array &$d, string $client, string $user): array
     {
         $access = bin2hex(random_bytes(32));
         $refresh = bin2hex(random_bytes(32));
-        $d['tokens'][hash('sha256', $access)] = ['kind' => 'access', 'client' => $client, 'exp' => time() + self::ACCESS_TTL];
-        $d['tokens'][hash('sha256', $refresh)] = ['kind' => 'refresh', 'client' => $client, 'exp' => time() + self::REFRESH_TTL];
+        $d['tokens'][hash('sha256', $access)] = ['kind' => 'access', 'client' => $client, 'user' => $user, 'exp' => time() + self::ACCESS_TTL];
+        $d['tokens'][hash('sha256', $refresh)] = ['kind' => 'refresh', 'client' => $client, 'user' => $user, 'exp' => time() + self::REFRESH_TTL];
         $d['clients'][$client]['last_used'] = time();
+        $d['clients'][$client]['users'][$user] = time();
         return ['access_token' => $access, 'token_type' => 'Bearer', 'expires_in' => self::ACCESS_TTL,
             'refresh_token' => $refresh, 'scope' => self::SCOPE];
     }
@@ -342,25 +356,56 @@ final class OAuth
 
     // ---------------------------------------------------------------- connected clients (admin)
 
-    public function clients(): array
+    /**
+     * Apps that someone signed in to: one row per app and person.
+     * @return list<array{id: string, name: string, redirect_host: ?string, user: string, last_used: int, created: int}>
+     */
+    public function clients(?string $user = null): array
     {
-        return $this->store->transaction(function (array &$d): array {
+        return $this->store->transaction(function (array &$d) use ($user): array {
             $this->purge($d);
+            $live = [];
+            foreach ($d['tokens'] ?? [] as $t) {
+                if (in_array($t['kind'] ?? '', ['access', 'refresh'], true)) {
+                    $live[$t['client'] . '|' . ($t['user'] ?? Users::LEGACY_ADMIN)] = true;
+                }
+            }
             $out = [];
             foreach ($d['clients'] ?? [] as $id => $c) {
-                $out[$id] = ['name' => $c['name'], 'redirect_host' => parse_url($c['redirect_uris'][0] ?? '', PHP_URL_HOST),
-                    'created' => $c['created'], 'last_used' => $c['last_used']];
+                foreach ((array) ($c['users'] ?? [Users::LEGACY_ADMIN => $c['last_used']]) as $uid => $last) {
+                    if (isset($live[$id . '|' . $uid]) && ($user === null || $user === (string) $uid)) {
+                        $out[] = ['id' => (string) $id, 'name' => $c['name'], 'redirect_host' => parse_url($c['redirect_uris'][0] ?? '', PHP_URL_HOST),
+                            'user' => (string) $uid, 'last_used' => (int) $last, 'created' => (int) $c['created']];
+                    }
+                }
             }
             return $out;
         });
     }
 
-    public function revokeClient(string $id): void
+    /** Signs a person out of an app (all people when $user is null); the app has to sign in again. */
+    public function revokeClient(string $id, ?string $user = null): void
     {
-        $this->store->transaction(function (array &$d) use ($id): void {
-            unset($d['clients'][$id]);
+        $this->store->transaction(function (array &$d) use ($id, $user): void {
             foreach ($d['tokens'] ?? [] as $k => $t) {
-                if (($t['client'] ?? null) === $id) {
+                if (($t['client'] ?? null) === $id && ($user === null || ($t['user'] ?? Users::LEGACY_ADMIN) === $user)) {
+                    unset($d['tokens'][$k]);
+                }
+            }
+            if ($user === null) {
+                unset($d['clients'][$id]);
+            } else {
+                unset($d['clients'][$id]['users'][$user]);
+            }
+        });
+    }
+
+    /** Ends every app sign-in of a person (when they are removed). */
+    public function revokeUser(string $user): void
+    {
+        $this->store->transaction(function (array &$d) use ($user): void {
+            foreach ($d['tokens'] ?? [] as $k => $t) {
+                if (($t['user'] ?? Users::LEGACY_ADMIN) === $user) {
                     unset($d['tokens'][$k]);
                 }
             }

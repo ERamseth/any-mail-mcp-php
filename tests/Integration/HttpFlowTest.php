@@ -74,9 +74,9 @@ final class HttpFlowTest extends TestCase
         preg_match('/name="nonce" value="([a-f0-9]+)"/', $html, $m);
         $nonce = $m[1];
 
-        [$st] = $this->http('POST', '/oauth/authorize', ['nonce' => $nonce, 'password' => 'wrong', 'decision' => 'allow']);
+        [$st] = $this->http('POST', '/oauth/authorize', ['nonce' => $nonce, 'login' => 'admin', 'password' => 'wrong', 'decision' => 'allow']);
         $this->assertSame(403, $st);
-        [$st, $h] = $this->http('POST', '/oauth/authorize', ['nonce' => $nonce, 'password' => 'correct horse battery', 'decision' => 'allow']);
+        [$st, $h] = $this->http('POST', '/oauth/authorize', ['nonce' => $nonce, 'login' => 'admin', 'password' => 'correct horse battery', 'decision' => 'allow']);
         $this->assertSame(302, $st);
         parse_str((string) parse_url($h['location'], PHP_URL_QUERY), $cb);
         $this->assertStringStartsWith(self::REDIRECT . '?', $h['location']);
