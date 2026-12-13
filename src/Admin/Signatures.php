@@ -10,7 +10,8 @@ use AnyMailMcp\Mail\Signature;
  * Signature editor for one mailbox. Admins edit the mailbox signature (text, optional HTML, optional logo);
  * everyone who uses the mailbox can set a personal signature that replaces it in their own e-mails.
  *
- * The logo is stored in <data>/signature-assets/ and referenced in the HTML as "cid:logo".
+ * The logo is stored in <data>/signature-assets/ and referenced in the HTML as "cid:logo". Replaced logos are kept:
+ * e-mails already sent (and signatures copied into mail apps) still link to them.
  */
 final class Signatures
 {
@@ -272,7 +273,6 @@ final class Signatures
         $all[$acc['email']] = $raw;
         $this->ui->cfg->set('accounts', $all);
         $this->ui->cfg->save();
-        $this->cleanupAssets();
         $this->ui->session->flash('ok', match (true) {
             $created => 'Signature saved.',
             $added && $list !== [] => 'Logo saved. Add it to a signature with the "Logo" button in the editor.',
@@ -319,22 +319,6 @@ final class Signatures
         }
         @chmod($this->assetDir . '/' . $name, 0600);
         return [$name, null];
-    }
-
-    /** Deletes uploaded logos no mailbox uses any more (only files this editor created). */
-    private function cleanupAssets(): void
-    {
-        $used = [];
-        foreach ($this->ui->cfg->accounts() as $a) {
-            foreach ($a['signature']['images'] as $file) {
-                $used[basename($file)] = true;
-            }
-        }
-        foreach (glob($this->assetDir . '/*-logo-*.*') ?: [] as $path) {
-            if (!isset($used[basename($path)])) {
-                @unlink($path);
-            }
-        }
     }
 
     /** HTML preview with images pointing to their public URLs. CSP blocks scripts, so the admin's own HTML is safe to show. */

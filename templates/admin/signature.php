@@ -48,23 +48,26 @@ $q = '?email=' . rawurlencode($acc['email']);
 
 <?php foreach ($variants as $i => $v): ?>
 <div class="variant">
-  <?php if (count($variants) > 1 || $isAdmin): ?>
   <div class="variant-head">
     <span class="muted"><?= count($variants) > 1 ? 'Variant ' . ($i + 1) : 'Signature' ?><?= $v['text'] !== null ? ' · own plain-text version' : '' ?></span>
-    <?php if ($isAdmin): ?>
     <span class="variant-actions">
+      <button type="button" class="secondary small sig-copy" hidden title="Copy this signature to paste it into Apple Mail, Outlook or Gmail">Copy</button>
+    <?php if ($isAdmin): ?>
       <a class="button secondary small" href="<?= $e($ui->url('/admin/signature' . $q . '&edit=' . $i)) ?>">Edit</a>
       <a class="button secondary small" href="<?= $e($ui->url('/admin/signature' . $q . '&edit=new&copy=' . $i)) ?>" title="New variant based on this one">Duplicate</a>
       <form method="post"><?= $ui->csrf() ?><input type="hidden" name="action" value="variant_delete"><input type="hidden" name="index" value="<?= $i ?>">
         <button class="secondary small danger-text">Delete</button></form>
-    </span>
     <?php endif ?>
+    </span>
   </div>
-  <?php endif ?>
-  <div class="sig-preview">-- <br><?= $v['preview'] ?></div>
+  <div class="sig-preview">-- <br><div class="sig-body"><?= $v['preview'] ?></div></div>
 </div>
 <?php endforeach ?>
 
+<?php if ($variants !== []): ?>
+<p class="hint">Use the same signature in your mail app: <b>Copy</b>, then paste it in Apple Mail (Settings → Signatures), Outlook or Gmail. The logo stays on this server.</p>
+<script src="<?= $e($ui->url('/assets/sig-copy.js')) ?>" defer></script>
+<?php endif ?>
 <?php if ($isAdmin): ?>
 <?php if ($variants !== []): ?>
 <p><a class="button secondary" href="<?= $e($ui->url('/admin/signature' . $q . '&edit=new')) ?>">+ Add variant</a>
