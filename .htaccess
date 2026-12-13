@@ -1,6 +1,8 @@
 # any-mail-mcp-php (Apache / LiteSpeed). nginx: see docs/nginx.md
 
 Options -Indexes
+# Hosting panels often drop a placeholder index.html into new sites; the app must win.
+DirectoryIndex index.php
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
