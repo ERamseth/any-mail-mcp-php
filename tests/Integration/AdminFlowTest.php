@@ -125,6 +125,33 @@ final class AdminFlowTest extends TestCase
         $this->assertMatchesRegularExpression('~/signature-assets/alice-example-test-logo-[a-f0-9]{8}\.png~', $html, 'preview shows the uploaded logo');
         $this->assertStringContainsString('cid:logo', $this->config());
 
+        // Variants: add, edit, delete and undo – each from its own card.
+        $sig = '/admin/signature?email=alice%40example.test';
+        [$st, , $html] = $this->http('GET', $sig . '&edit=new');
+        $this->assertSame(200, $st);
+        $this->assertStringContainsString('sig-editor.js', $html);
+        preg_match('~/signature-assets/[^"?]+\?v=[0-9a-f]+~', $html, $logo);
+        $this->http('POST', $sig, ['csrf' => $csrf, 'action' => 'variant_save', 'index' => 'new', 'text_mode' => 'auto',
+            'html' => '<b>Alice</b> · <a href="https://example.com/b">Project B</a><img src="https://mail.example.test' . $logo[0] . '"><script>x()</script>']);
+        [, , $html] = $this->http('GET', $sig);
+        $this->assertStringContainsString('2 variants', $html);
+        $this->assertStringContainsString('Project B', $html);
+        $this->assertStringNotContainsString('x()', $this->config(), 'scripts are removed');
+        $this->assertStringNotContainsString('?v=', $this->config(), 'logo URL from the editor is stored as cid:logo');
+        $this->assertGreaterThanOrEqual(2, substr_count($this->config(), 'cid:logo'));
+        $this->http('POST', $sig, ['csrf' => $csrf, 'action' => 'variant_save', 'index' => '1', 'text_mode' => 'auto', 'html' => '<b>Alice</b> · Project C']);
+        [, , $html] = $this->http('GET', $sig);
+        $this->assertStringContainsString('Project C', $html);
+        $this->assertStringNotContainsString('Project B', $html);
+        $this->http('POST', $sig, ['csrf' => $csrf, 'action' => 'variant_delete', 'index' => '1']);
+        [, , $html] = $this->http('GET', $sig);
+        $this->assertStringNotContainsString('Project C', $html);
+        $this->assertStringContainsString('variant_undo', $html);
+        $this->http('POST', $sig, ['csrf' => $csrf, 'action' => 'variant_undo']);
+        [, , $html] = $this->http('GET', $sig);
+        $this->assertStringContainsString('Project C', $html);
+        $this->assertStringContainsString('2 variants', $html);
+
         [$st, , $html] = $this->http('GET', '/admin/activity');
         $this->assertSame(200, $st);
         $this->assertStringContainsString('Nothing yet', $html);

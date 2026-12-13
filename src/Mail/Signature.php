@@ -35,7 +35,7 @@ final class Signature
         if ($text === null && $html === null) {
             return $compose;
         }
-        $text ??= Mime::htmlToText($html);
+        $text ??= self::plainText((string) $html);
         $body = rtrim((string) ($compose['body'] ?? ''));
         $compose['body'] = $body . "\n\n-- \n" . $text;
         $compose['html'] ??= null;
@@ -65,6 +65,23 @@ final class Signature
         }
         $compose['html'] .= '<br><br>' . $html;
         return $compose;
+    }
+
+    /** Plain-text version of an HTML signature; link addresses are written out unless the label already shows them. */
+    public static function plainText(string $html): string
+    {
+        $html = preg_replace_callback('~<a\b[^>]*\bhref\s*=\s*(["\'])(.*?)\1[^>]*>(.*?)</a>~is', function (array $m): string {
+            $url = html_entity_decode($m[2], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $label = trim(html_entity_decode(strip_tags($m[3]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $bare = rtrim((string) preg_replace('~^(https?://(www\.)?|mailto:|tel:)~i', '', $url), '/');
+            $squash = fn (string $s) => strtolower((string) preg_replace('/[\s\/]+/', '', $s));
+            // Image-only links (a linked logo) and labels that already show the address stay as they are.
+            if ($url === '' || $url[0] === '#' || $bare === '' || $label === '' || str_contains($squash($label), $squash($bare))) {
+                return $m[3];
+            }
+            return $m[3] . ' (' . htmlspecialchars(str_starts_with($url, 'mailto:') || str_starts_with($url, 'tel:') ? $bare : $url, ENT_QUOTES, 'UTF-8') . ')';
+        }, $html) ?? $html;
+        return Mime::htmlToText($html);
     }
 
     public function assetUrl(string $path): string

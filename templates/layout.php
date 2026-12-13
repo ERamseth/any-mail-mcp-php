@@ -97,6 +97,22 @@ table.log td{font-size:13.5px}.nowrap{white-space:nowrap}tr.failed td{background
 textarea{width:100%;min-height:120px;font:13px/1.45 ui-monospace,Menlo,monospace;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--fg);box-sizing:border-box}
 .sig-preview{border:1px solid var(--line);border-radius:9px;padding:14px;background:#fff;color:#222;font:14px/1.45 Arial,sans-serif;overflow:auto}
 .sig-preview td,.sig-preview th{border:0;background:none}
+[hidden]{display:none!important}
+.variant{margin:14px 0}.variant-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
+.variant-actions{display:flex;gap:6px;align-items:center}.variant-actions form{margin:0}
+button.small,a.button.small{padding:5px 11px;font-size:13px;font-weight:500}.danger-text{color:var(--danger)!important}
+.undo-bar{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.sig-toolbar{display:flex;flex-wrap:wrap;gap:6px;padding:6px;border:1px solid var(--line);border-bottom:0;border-radius:9px 9px 0 0;background:var(--bg)}
+.sig-group{display:inline-flex;gap:2px;padding-right:6px;border-right:1px solid var(--line)}.sig-group:last-child{border:0;margin-left:auto}
+.sig-toolbar button{background:transparent;color:var(--fg);border:1px solid transparent;padding:4px 9px;font-weight:500;font-size:13.5px;border-radius:6px;min-width:30px}
+.sig-toolbar button:hover{border-color:var(--line);background:var(--card)}.sig-toolbar button.on{background:var(--card);border-color:var(--accent);color:var(--accent)}
+.sig-toolbar button:disabled{opacity:.35;cursor:default}
+.sig-color{position:relative;display:inline-flex;align-items:center;justify-content:center;width:30px;cursor:pointer;margin:0;font-weight:700;text-decoration:underline;text-decoration-color:#1a73e8;text-decoration-thickness:3px}
+.sig-color input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;padding:0;border:0}
+.sig-linkbar{display:flex;flex-wrap:wrap;gap:6px;padding:6px;border:1px solid var(--line);border-bottom:0;background:var(--bg)}.sig-linkbar input{flex:1;min-width:220px;margin:0}
+.sig-editor{min-height:180px;border-radius:0 0 9px 9px;outline:none}.sig-editor:focus{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 40%,transparent)}
+.sig-editor img{cursor:default}
+textarea.sig-html{font:12.5px/1.45 ui-monospace,Menlo,monospace}.sig-toolbar:not([hidden])~textarea.sig-html{border-radius:0 0 9px 9px;margin-top:0}
 .hint{font-size:13px;color:var(--muted);margin:4px 0 0}
 footer{max-width:560px;margin:18px auto 6vh;text-align:center;font-size:12px;color:var(--muted)}.wide footer{max-width:760px}
 footer a.by{display:inline-flex;align-items:center;gap:6px;color:var(--muted);text-decoration:none}

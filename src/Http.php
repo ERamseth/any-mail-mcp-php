@@ -131,7 +131,7 @@ final class Http
         http_response_code($status);
         header('Content-Type: text/html; charset=utf-8');
         $targets = implode(' ', array_map(fn ($t) => preg_replace('/[^A-Za-z0-9:\/.\[\]-]/', '', $t), $formTargets));
-        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self' $targets; frame-ancestors 'none'; base-uri 'none'");
+        header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self' $targets; frame-ancestors 'none'; base-uri 'none'");
         echo $html;
         exit;
     }

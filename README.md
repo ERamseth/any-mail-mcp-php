@@ -13,7 +13,7 @@ Gmail and Outlook have ready-made AI connectors; self-hosted mailboxes don't. an
 - Remote MCP server with OAuth 2.1 (dynamic client registration) – add it in claude.ai or ChatGPT by pasting one URL
 - Any IMAP/SMTP mail server – built for self-hosted and web-hosting mail
 - Multiple mailboxes per installation (info@, support@, personal …), one connector URL for all, permissions and signature per mailbox
-- Admin area: mailbox status with unread counts, activity log of everything the AI did, signature editor with logo upload
+- Admin area: mailbox status with unread counts, activity log of everything the AI did, visual signature editor with logo upload and rotating variants (one picked at random per e-mail)
 - Statistics: actions per day, who uses it, which apps and mailboxes, what the AI does (counts only, 12 months)
 - Teams: everyone signs in with their own login and connects their own Claude/ChatGPT; admins decide who may use which mailbox; personal signatures per mailbox; invitation links instead of shared passwords
 - Read, search, threads, flags, folders, drafts, send/reply/forward with attachments, calendar invites, signatures

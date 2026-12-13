@@ -14,16 +14,19 @@ use AnyMailMcp\Mail\Signature;
  */
 final class Signatures
 {
-    /** A line with only this splits the text and HTML fields into variants; one is picked at random per e-mail. */
+    /** A line with only this splits pasted HTML into variants (still accepted when saving a variant). */
     public const NEXT = '<!-- next variant -->';
     private const MAX_LOGO_BYTES = 512_000;
+    private const MAX_VARIANTS = 30;
     private const LOGO_TYPES = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
 
     private readonly string $assetDir;
+    private readonly Signature $signature;
 
     public function __construct(private readonly Ui $ui)
     {
         $this->assetDir = $ui->cfg->dataDir . '/signature-assets';
+        $this->signature = new Signature($this->assetDir, $ui->base);
     }
 
     public function handle(): never
@@ -36,24 +39,177 @@ final class Signatures
         }
         $error = null;
         if ($this->ui->isPost()) {
-            $error = match (true) {
-                $this->ui->post('action') === 'personal' && $uses => $this->savePersonal($acc),
-                $this->ui->isAdmin() => $this->save($acc),
-                default => 'Only an admin can change the mailbox signature.',
-            };
+            $action = $this->ui->post('action');
+            if ($action === 'personal' && $uses) {
+                $this->savePersonal($acc);
+            }
+            if (!$this->ui->isAdmin()) {
+                $error = 'Only an admin can change the mailbox signature.';
+            } else {
+                $error = match ($action) {
+                    'variant_save' => $this->saveVariant($acc),
+                    'variant_delete' => $this->deleteVariant($acc),
+                    'variant_undo' => $this->undoDelete($acc),
+                    default => $this->saveSettings($acc), // logo and image mode (also the old single form)
+                };
+            }
+        }
+        if ($this->ui->isAdmin() && isset($_GET['edit'])) {
+            $this->editor($acc, $error);
         }
         $sig = $this->ui->cfg->accounts()[$email]['signature'];
-        $signature = new Signature($this->assetDir, $this->ui->base);
-        $logo = isset($sig['images']['logo']) ? $signature->assetPath($sig['images']['logo']) : null;
+        $logo = $this->logoUrl($sig);
         $personal = $this->ui->user()['signatures'][$email] ?? null;
+        $undo = $this->ui->session->get('sig_undo');
         $this->ui->page('Signature – ' . $email, 'signature', [
             'acc' => $acc, 'sig' => $sig, 'error' => $error, 'isAdmin' => $this->ui->isAdmin(), 'uses' => $uses,
-            'logoUrl' => $logo !== null ? $signature->assetUrl($logo) : null,
-            'previews' => array_values(array_filter(array_map(fn ($v) => $this->preview($v + $sig, $signature),
-                $sig['variants'] !== [] ? array_map(fn ($v) => ['text' => $v['text'] ?? null, 'html' => $v['html'] ?? null], $sig['variants']) : [['text' => $sig['text'], 'html' => $sig['html']]]))),
+            'logoUrl' => $logo,
+            'variants' => array_map(fn ($v) => ['preview' => $this->preview($v, $sig)] + $v, self::variants($sig)),
+            'undo' => is_array($undo) && ($undo['email'] ?? null) === $email,
             'personal' => $personal,
-            'personalPreview' => $personal !== null ? $this->preview(['text' => $personal['text'], 'html' => $personal['html']] + $sig, $signature) : null,
+            'personalPreview' => $personal !== null ? $this->preview(['text' => $personal['text'], 'html' => $personal['html']], $sig) : null,
         ], $error ? 400 : 200);
+    }
+
+    /** All variants of a mailbox signature, also when it is stored as a single text/html signature. @return list<array{text: ?string, html: ?string}> */
+    public static function variants(array $sig): array
+    {
+        if ($sig['variants'] !== []) {
+            return array_map(fn ($v) => ['text' => $v['text'] ?? null, 'html' => $v['html'] ?? null], $sig['variants']);
+        }
+        return $sig['text'] !== null || $sig['html'] !== null ? [['text' => $sig['text'], 'html' => $sig['html']]] : [];
+    }
+
+    /** Editor page for one variant (?edit=<index> or ?edit=new, optionally &copy=<index>). */
+    private function editor(array $acc, ?string $error): never
+    {
+        $sig = $acc['signature'];
+        $list = self::variants($sig);
+        $edit = (string) $_GET['edit'];
+        $index = $edit === 'new' ? null : (ctype_digit($edit) && isset($list[(int) $edit]) ? (int) $edit : -1);
+        if ($index === -1) {
+            $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
+        }
+        $copy = isset($_GET['copy']) && ctype_digit((string) $_GET['copy']) ? ($list[(int) $_GET['copy']] ?? null) : null;
+        $variant = $index !== null ? $list[$index] : ($copy ?? ['text' => null, 'html' => $this->starter($acc)]);
+        if ($error !== null) { // keep what was typed
+            $variant = ['html' => $this->ui->post('html'), 'text' => $this->ui->post('text')];
+        }
+        $title = $index !== null ? (count($list) > 1 ? 'Edit variant ' . ($index + 1) : 'Edit signature') : ($copy !== null ? 'New variant (copy)' : 'New variant');
+        $this->ui->page($title . ' – ' . $acc['email'], 'signature-edit', [
+            'acc' => $acc, 'error' => $error, 'index' => $index, 'variant' => $variant,
+            'logoUrl' => $this->logoUrl($sig), 'count' => count($list),
+        ], $error ? 400 : 200);
+    }
+
+    /** A first signature to start from: name, mailbox name and logo. */
+    private function starter(array $acc): string
+    {
+        $e = fn (string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+        $name = (string) ($this->ui->user()['name'] ?? '');
+        $html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#333333">'
+            . '<strong>' . $e($name !== '' ? $name : 'Your name') . '</strong><br>' . $e($acc['name'] ?: $acc['email']) . '<br>'
+            . '<a href="mailto:' . $e($acc['email']) . '" style="color:#1a73e8;text-decoration:none">' . $e($acc['email']) . '</a></div>';
+        if (isset($acc['signature']['images']['logo'])) {
+            $html .= '<div style="margin-top:8px"><img src="cid:logo" alt="" height="40" style="height:40px"></div>';
+        }
+        return $html;
+    }
+
+    /** @return ?string error message, null on success (then redirects) */
+    private function saveVariant(array $acc): ?string
+    {
+        $list = self::variants($acc['signature']);
+        $i = $this->ui->post('index');
+        $index = ctype_digit($i) && isset($list[(int) $i]) ? (int) $i : null;
+        $images = $acc['signature']['images'];
+        $html = $this->cleanHtml($this->ui->post('html'), $images);
+        $text = $this->ui->post('text_mode') === 'custom' ? trim(str_replace("\r\n", "\n", $this->ui->post('text'))) : '';
+        if ($html === '' && $text !== '') {
+            $html = self::buildHtml($text, isset($images['logo']));
+        }
+        if (trim(strip_tags($html, '<img>')) === '') {
+            return 'The signature is empty.';
+        }
+        // Pasted HTML with separators becomes several variants.
+        $new = array_map(fn ($h) => ['text' => null, 'html' => $h], array_values(array_filter(self::split($html), fn ($h) => $h !== '')));
+        $new[0]['text'] = $text !== '' ? $text : null;
+        if ($index !== null) {
+            array_splice($list, $index, 1, $new);
+        } else {
+            array_push($list, ...$new);
+        }
+        if (count($list) > self::MAX_VARIANTS) {
+            return 'At most ' . self::MAX_VARIANTS . ' variants.';
+        }
+        $this->store($acc['email'], $list);
+        $this->ui->session->set('sig_undo', null);
+        $this->ui->session->flash('ok', count($list) > 1
+            ? 'Saved. ' . count($list) . ' variants – one is picked at random for each e-mail.'
+            : 'Signature saved. It is added to new e-mails, replies and forwards from ' . $acc['email'] . '.');
+        $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
+    }
+
+    private function deleteVariant(array $acc): ?string
+    {
+        $list = self::variants($acc['signature']);
+        $i = $this->ui->post('index');
+        if (!ctype_digit($i) || !isset($list[(int) $i])) {
+            return 'This variant does not exist any more.';
+        }
+        $this->ui->session->set('sig_undo', ['email' => $acc['email'], 'index' => (int) $i, 'variant' => $list[(int) $i]]);
+        array_splice($list, (int) $i, 1);
+        $this->store($acc['email'], $list);
+        $this->ui->session->flash('ok', $list === [] ? 'Signature deleted – e-mails from this mailbox have no signature now.' : 'Variant deleted.');
+        $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
+    }
+
+    private function undoDelete(array $acc): ?string
+    {
+        $undo = $this->ui->session->get('sig_undo');
+        if (!is_array($undo) || ($undo['email'] ?? null) !== $acc['email']) {
+            return 'Nothing to undo.';
+        }
+        $list = self::variants($acc['signature']);
+        array_splice($list, min((int) $undo['index'], count($list)), 0, [$undo['variant']]);
+        $this->store($acc['email'], $list);
+        $this->ui->session->set('sig_undo', null);
+        $this->ui->session->flash('ok', 'Restored.');
+        $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
+    }
+
+    /** Writes the variants back: one variant as plain text/html, several as a rotation. */
+    private function store(string $email, array $list): void
+    {
+        $all = $this->ui->cfg->get('accounts', []);
+        $raw = is_array($all[$email] ?? null) ? $all[$email] : [];
+        $old = Account::normalize($raw + ['email' => $email])['signature'];
+        $list = array_values($list);
+        $raw['signature'] = [
+            'text' => count($list) === 1 ? $list[0]['text'] : null,
+            'html' => count($list) === 1 ? $list[0]['html'] : null,
+            'variants' => count($list) > 1 ? $list : [],
+            'images' => $old['images'],
+            'images_mode' => $old['images_mode'],
+        ];
+        $all[$email] = $raw;
+        $this->ui->cfg->set('accounts', $all);
+        $this->ui->cfg->save();
+    }
+
+    /**
+     * Turns what the visual editor sends back into e-mail HTML: logo URLs become cid:logo again,
+     * scripts and event handlers are dropped.
+     */
+    private function cleanHtml(string $html, array $images): string
+    {
+        $html = trim(str_replace("\r\n", "\n", $html));
+        foreach ($images as $key => $file) {
+            $html = preg_replace('~(?:https?:)?//[^"\'\s>]*/signature-assets/' . preg_quote(rawurlencode(basename((string) $file)), '~') . '(?:\?v=[0-9a-f]+)?~', 'cid:' . $key, $html) ?? $html;
+        }
+        $html = preg_replace('~<(script|style|iframe|object|embed|form)\b.*?(</\1>|$)~is', '', $html) ?? $html;
+        $html = preg_replace('~\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)~i', '', $html) ?? $html;
+        return preg_replace('~(href|src)\s*=\s*(["\'])\s*javascript:[^"\']*\2~i', '$1=$2#$2', $html) ?? $html;
     }
 
     /** The signed-in person's own signature for this mailbox; empty fields go back to the mailbox signature. */
@@ -62,7 +218,7 @@ final class Signatures
         $text = trim(str_replace("\r\n", "\n", $this->ui->post('text')));
         $html = trim($this->ui->post('html'));
         if ($html === '' && $text !== '' && $this->ui->post('with_logo') !== '' && isset($acc['signature']['images']['logo'])) {
-            $html = self::buildHtml($text);
+            $html = self::buildHtml($text, true);
         }
         $this->ui->users->setSignature($this->ui->userId(), $acc['email'], $text !== '' ? $text : null, $html !== '' ? $html : null);
         $this->ui->session->flash('ok', $text === '' && $html === ''
@@ -71,59 +227,45 @@ final class Signatures
         $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
     }
 
-    private static function buildHtml(string $text): string
+    private static function buildHtml(string $text, bool $logo): string
     {
         return '<div>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) . '</div>'
-            . '<div style="margin-top:8px"><img src="cid:logo" alt="" height="40" style="height:40px"></div>';
+            . ($logo ? '<div style="margin-top:8px"><img src="cid:logo" alt="" height="40" style="height:40px"></div>' : '');
     }
 
-    /** @return ?string error message, null on success (then redirects) */
-    private function save(array $acc): ?string
+    /** Logo upload/removal and link-or-embed. Also accepts the old one-form post (text + html + logo). @return ?string error */
+    private function saveSettings(array $acc): ?string
     {
         $all = $this->ui->cfg->get('accounts', []);
         $raw = is_array($all[$acc['email']] ?? null) ? $all[$acc['email']] : [];
         $old = Account::normalize($raw + ['email' => $acc['email']])['signature'];
-
-        $texts = self::split(str_replace("\r\n", "\n", $this->ui->post('text')));
-        $htmls = self::split($this->ui->post('html'));
-        if (count($texts) > 1 && count($htmls) > 1 && count($texts) !== count($htmls)) {
-            return 'The text has ' . count($texts) . ' variants, the HTML ' . count($htmls) . '. Use the same number, or only split the HTML.';
-        }
         $images = $old['images'];
-
         $upload = $_FILES['logo'] ?? null;
+        $added = false;
         if (is_array($upload) && ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
             [$stored, $problem] = $this->storeLogo($upload, $acc['email']);
             if ($stored === null) {
                 return $problem;
             }
+            $added = !isset($images['logo']);
             $images['logo'] = $stored;
         }
-        $variants = [];
-        for ($i = 0, $n = max(count($texts), count($htmls)); $i < $n; $i++) {
-            // One text for several HTML variants: each plain-text version is made from its HTML instead.
-            $text = count($texts) === $n ? $texts[$i] : '';
-            $html = $htmls[$i] ?? '';
-            if ($this->ui->post('remove_logo') !== '') {
-                $html = str_replace(['<img src="cid:logo" alt="" height="40" style="height:40px">', 'cid:logo'], '', $html);
-            }
-            // With a logo but no own HTML: build a simple HTML signature, which the user can then edit.
-            if ($html === '' && $text !== '' && isset($images['logo']) && $this->ui->post('remove_logo') === '') {
-                $html = self::buildHtml($text);
-            }
-            if ($text !== '' || $html !== '') {
-                $variants[] = ['text' => $text !== '' ? $text : null, 'html' => $html !== '' ? $html : null];
-            }
-        }
+        $list = self::variants($old);
         if ($this->ui->post('remove_logo') !== '') {
             unset($images['logo']);
+            $list = array_map(fn ($v) => ['text' => $v['text'], 'html' => $v['html'] === null ? null
+                : (preg_replace('~<img\b[^>]*cid:logo[^>]*>~i', '', $v['html']) ?? $v['html'])], $list);
         }
-        $single = count($variants) === 1 ? $variants[0] : ['text' => null, 'html' => null];
-
+        $text = trim(str_replace("\r\n", "\n", $this->ui->post('text')));
+        $created = $list === [] && $text !== '';
+        if ($created) { // old single form, or first save with text
+            $html = trim($this->ui->post('html'));
+            $list = [['text' => $text, 'html' => $html !== '' ? $html : (isset($images['logo']) ? self::buildHtml($text, true) : null)]];
+        }
         $raw['signature'] = [
-            'text' => $single['text'],
-            'html' => $single['html'],
-            'variants' => count($variants) > 1 ? $variants : [],
+            'text' => count($list) === 1 ? $list[0]['text'] : null,
+            'html' => count($list) === 1 ? $list[0]['html'] : null,
+            'variants' => count($list) > 1 ? $list : [],
             'images' => $images,
             'images_mode' => $this->ui->post('images_mode') === 'embed' ? 'embed' : 'link',
         ];
@@ -131,7 +273,11 @@ final class Signatures
         $this->ui->cfg->set('accounts', $all);
         $this->ui->cfg->save();
         $this->cleanupAssets();
-        $this->ui->session->flash('ok', (count($variants) > 1 ? count($variants) . ' signature variants saved – one is picked at random per e-mail. They are added' : 'Signature saved. It is added') . ' to new e-mails, replies and forwards from ' . $acc['email'] . '.');
+        $this->ui->session->flash('ok', match (true) {
+            $created => 'Signature saved.',
+            $added && $list !== [] => 'Logo saved. Add it to a signature with the "Logo" button in the editor.',
+            default => 'Saved.',
+        });
         $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
     }
 
@@ -141,6 +287,12 @@ final class Signatures
         $value = str_replace("\r\n", "\n", $value);
         $parts = preg_split('/^[ \t]*' . preg_quote(self::NEXT, '/') . '[ \t]*$/m', $value) ?: [$value];
         return array_map('trim', $parts);
+    }
+
+    private function logoUrl(array $sig): ?string
+    {
+        $logo = isset($sig['images']['logo']) ? $this->signature->assetPath($sig['images']['logo']) : null;
+        return $logo !== null ? $this->signature->assetUrl($logo) : null;
     }
 
     /** @return array{0: ?string, 1: ?string} stored file name, or null and an error text */
@@ -186,15 +338,15 @@ final class Signatures
     }
 
     /** HTML preview with images pointing to their public URLs. CSP blocks scripts, so the admin's own HTML is safe to show. */
-    private function preview(array $sig, Signature $signature): ?string
+    private function preview(array $variant, array $sig): ?string
     {
-        $html = $sig['html'] ?? null;
+        $html = $variant['html'] ?? null;
         if ($html === null) {
-            return $sig['text'] !== null ? nl2br(htmlspecialchars($sig['text'], ENT_QUOTES, 'UTF-8')) : null;
+            return $variant['text'] !== null ? nl2br(htmlspecialchars($variant['text'], ENT_QUOTES, 'UTF-8')) : null;
         }
         foreach ($sig['images'] as $key => $file) {
-            $path = $signature->assetPath((string) $file);
-            $html = str_replace('cid:' . $key, $path !== null ? htmlspecialchars($signature->assetUrl($path), ENT_QUOTES, 'UTF-8') : '', $html);
+            $path = $this->signature->assetPath((string) $file);
+            $html = str_replace('cid:' . $key, $path !== null ? htmlspecialchars($this->signature->assetUrl($path), ENT_QUOTES, 'UTF-8') : '', $html);
         }
         return $html;
     }
