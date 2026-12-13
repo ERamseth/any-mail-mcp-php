@@ -43,6 +43,13 @@ nav.top .avatar{width:24px;height:24px;flex:none;border-radius:50%;background:va
 nav.top .role{font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);padding:1px 6px;border-radius:999px}
 nav.top button.signout{background:none;color:var(--muted);padding:7px;border-radius:8px;display:inline-grid;place-items:center}
 nav.top button.signout:hover{background:var(--bg);color:var(--fg)}
+nav.top.many .tabs a{padding:7px 8px;gap:5px;font-size:13.5px}nav.top.many .tabs a svg{display:none}nav.top.many a.who .who-name{display:none}nav.top.many a.who{padding-right:6px}
+nav.top .count-badge{background:#c77700;color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:1px 6px;margin-left:2px}
+.approval{border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.approval-head{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:space-between;margin-bottom:8px}
+.small-alert{font-size:13.5px;padding:7px 10px;margin:6px 0}
+table.mailhead th{font-size:13px;color:var(--muted);font-weight:500;width:70px;text-align:left;padding:4px 6px;vertical-align:top}table.mailhead td{font-size:14px;padding:4px 6px}
+.addr{display:inline-block;margin:0 4px 2px 0}.addr.new{background:color-mix(in srgb,#c77700 14%,transparent);border-radius:6px;padding:0 6px}.addr.new i{font-style:normal;font-size:11px;font-weight:700;color:#c77700;text-transform:uppercase}
+pre.mail-preview{white-space:pre-wrap;word-break:break-word;font:13.5px/1.5 -apple-system,system-ui,sans-serif;background:var(--bg);border-radius:8px;padding:12px;max-height:360px;overflow:auto;margin:8px 0}
 @media(max-width:640px){nav.top .tabs a{padding:7px 9px}nav.top .tabs a svg{display:none}}
 .alert{padding:9px 12px;border-radius:7px;margin:10px 0;border:1px solid}
 .alert.ok{border-color:#2e7d32;background:rgba(46,125,50,.1)}.alert.warn{border-color:#b26a00;background:rgba(178,106,0,.1)}.alert.err{border-color:var(--danger);background:rgba(198,40,40,.1)}

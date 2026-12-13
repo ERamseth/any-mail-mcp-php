@@ -11,7 +11,8 @@ use Throwable;
 /** Composing, sending, drafts, replies and forwards. Sent copies go to the Sent folder unless the provider files them itself. */
 final class Outbox
 {
-    public function __construct(private readonly MailService $mail, private readonly Signature $signature)
+    /** @param ?SendGuard $guard safety rules; null only when a person already approved (see Approvals) */
+    public function __construct(private readonly MailService $mail, private readonly Signature $signature, private readonly ?SendGuard $guard = null)
     {
     }
 
@@ -114,7 +115,7 @@ final class Outbox
         }
         $body = str_replace(["\r\n", "\n"], ["\n", "\r\n"], $body);
         $r = $this->deliver($acc, implode("\r\n", array_merge($wire, $add)) . "\r\n\r\n" . $body, $rcpt,
-            implode("\r\n", array_merge($stored, $add)) . "\r\n\r\n" . $body);
+            implode("\r\n", array_merge($stored, $add)) . "\r\n\r\n" . $body, ['folder' => $folder, 'uid' => $uid]);
         if ($r['sent'] === true) {
             try {
                 $im->expunge($folder, [$uid]);
@@ -179,7 +180,7 @@ final class Outbox
         }
         if ($forward || !empty($args['quote_original'])) {
             $b = $im->body($m);
-            $text = $b['text'] !== '' ? $b['text'] : Mime::htmlToText($b['html']);
+            $text = Visible::body($b['text'], $b['html'])['text']; // forward/quote what the reader saw, not hidden parts
             $head = I18n::t($lang, 'quote.header') . "\n" . I18n::t($lang, 'quote.from') . ': ' . Imap::fmt($m->from())
                 . "\n" . I18n::t($lang, 'quote.date') . ': ' . ($h['date'] ?? '') . "\n" . I18n::t($lang, 'quote.subject') . ': ' . $subject;
             $c['body'] = rtrim($c['body']) . "\n\n" . $head . "\n\n" . $text;
@@ -201,14 +202,48 @@ final class Outbox
         return $c;
     }
 
-    /** SMTP delivery plus copy to Sent. $stored is the Sent copy (includes Bcc). */
-    private function deliver(array $acc, string $wire, array $recipients, string $stored): array
+    /**
+     * Sends now, or – if a safety rule says so – puts the e-mail into the approval queue (see SendGuard).
+     * $stored is the Sent copy (includes Bcc); $draft is removed after sending.
+     */
+    private function deliver(array $acc, string $wire, array $recipients, string $stored, ?array $draft = null): array
+    {
+        $recipients = array_values(array_unique(array_map('strtolower', $recipients)));
+        if ($this->guard !== null) {
+            $check = $this->guard->check($acc, $recipients);
+            if ($check['reason'] !== null) {
+                return $this->guard->holdMessage($acc, $stored, $recipients, $check['new'], $check['reason'], $draft);
+            }
+        }
+        return $this->transmit($acc, $wire, $recipients, $stored);
+    }
+
+    /** Sends an e-mail a person approved, exactly as it was shown to them. */
+    public function sendApproved(array $acc, array $item, ?SendGuard $record = null): array
+    {
+        $r = $this->transmit($acc, Mime::withoutBcc($item['message']), $item['recipients'], $item['message']);
+        if ($r['sent'] === true) {
+            $record?->recordSent($acc['email'], $item['recipients']);
+            if (is_array($item['draft'] ?? null)) {
+                try {
+                    $this->mail->imap($acc)->expunge((string) $item['draft']['folder'], [(int) $item['draft']['uid']]);
+                } catch (Throwable) {
+                    $r['warning'] = 'Sent, but the draft could not be removed from Drafts.';
+                }
+            }
+        }
+        return $r;
+    }
+
+    /** SMTP delivery plus copy to Sent. */
+    private function transmit(array $acc, string $wire, array $recipients, string $stored): array
     {
         $r = Smtp::send($acc['smtp'], $acc['email'], array_values(array_unique($recipients)), $wire);
         $r = ['account' => $acc['email']] + $r;
         if ($r['sent'] !== true) {
             return $r;
         }
+        $this->guard?->recordSent($acc['email'], $recipients);
         if (!$acc['save_sent']) {
             return $r + ['saved_to_sent' => 'by_provider'];
         }

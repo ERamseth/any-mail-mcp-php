@@ -88,6 +88,15 @@ final class Mime
         return $out . '--' . $b . "--\r\n";
     }
 
+    /** The message as it goes over the wire: without Bcc header lines. */
+    public static function withoutBcc(string $raw): string
+    {
+        [$head, $body] = array_pad(preg_split('/\r?\n\r?\n/', $raw, 2) ?: [], 2, '');
+        $lines = preg_split('/\r?\n(?![ \t])/', $head) ?: [];
+        $lines = array_filter($lines, fn ($l) => !preg_match('/^bcc\s*:/i', $l));
+        return implode("\r\n", $lines) . "\r\n\r\n" . $body;
+    }
+
     /** Copy for Sent/Drafts: same message plus the Bcc header (never sent on the wire). */
     public static function withBcc(string $message, array $bcc): string
     {

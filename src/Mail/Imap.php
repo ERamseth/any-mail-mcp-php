@@ -241,8 +241,8 @@ final class Imap
         $flags = array_map('strtolower', $m->flags());
         return [
             'uid' => $m->uid(),
-            'subject' => (string) $m->subject(),
-            'from' => self::fmt($m->from()),
+            'subject' => Visible::cleanText((string) $m->subject())[0],
+            'from' => Visible::cleanText(self::fmt($m->from()))[0],
             'to' => implode(', ', array_map([self::class, 'fmt'], $m->to())),
             'date' => $m->date()?->toRfc2822String() ?? '',
             'seen' => in_array('\\seen', $flags, true),

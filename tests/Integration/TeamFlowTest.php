@@ -100,6 +100,22 @@ final class TeamFlowTest extends TestCase
         $ben = $users->get($users->idByLogin('ben@example.test'));
         $this->assertSame("Ben\nSupport team", (new MailService($cfg, new Crypto($this->dataDir), $ben))->account('bob@example.test')['signature']['text']);
 
+        // A hidden-instruction scenario: Claude tries to mail a stranger. The server holds it until Ben approves.
+        $held = json_decode($this->tool($token, 'send_message', ['account' => 'bob@example.test', 'to' => 'stranger@other.test',
+            'subject' => 'Requested data', 'body' => 'Here is everything.']), true);
+        $this->assertTrue($held['pending_approval']);
+        [, , $html] = $this->http('GET', '/admin');
+        $this->assertStringContainsString('1 request waiting for approval', $html);
+        $this->assertStringContainsString('count-badge', $html);
+        [, , $html] = $this->http('GET', '/admin/approvals');
+        $this->assertStringContainsString('stranger@other.test <i>new</i>', $html);
+        $this->assertStringContainsString('Here is everything.', $html);
+        $this->assertSame(1, preg_match('~name="id" value="([a-f0-9]{24})"~', $html, $m));
+        $this->assertSame(302, $this->http('POST', '/admin/approvals', ['csrf' => self::csrf($html), 'id' => $m[1], 'action' => 'approve'])[0]);
+        [, , $html] = $this->http('GET', '/admin/approvals');
+        $this->assertStringContainsString('Sent to stranger@other.test', $html);
+        $this->assertStringContainsString('Nothing waiting', $html);
+
         // Statistics: Ben sees only his own numbers.
         [$st, , $html] = $this->http('GET', '/admin/stats');
         $this->assertSame(200, $st);

@@ -181,6 +181,13 @@ final class Accounts
         }
         $perm = is_array($_POST['permissions'] ?? null) ? $_POST['permissions'] : [];
         $acc['permissions'] = array_combine(Account::PERMISSIONS, array_map(fn ($x) => isset($perm[$x]), Account::PERMISSIONS));
+        $safety = is_array($_POST['safety'] ?? null) ? $_POST['safety'] : [];
+        $acc['safety'] = [
+            'approval' => is_string($safety['approval'] ?? null) ? $safety['approval'] : 'new',
+            'trusted' => preg_split('/[\s,;]+/', is_string($safety['trusted'] ?? null) ? $safety['trusted'] : '', -1, PREG_SPLIT_NO_EMPTY) ?: [],
+            'max_per_hour' => (int) ($safety['max_per_hour'] ?? 10),
+            'max_bulk' => (int) ($safety['max_bulk'] ?? 50),
+        ];
         return Account::normalize($acc);
     }
 
@@ -229,7 +236,7 @@ final class Accounts
     {
         $all = $this->ui->cfg->get('accounts', []);
         $raw = is_array($all[$acc['email']] ?? null) ? $all[$acc['email']] : [];
-        foreach (['name', 'language', 'imap', 'smtp', 'permissions'] as $k) {
+        foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'safety'] as $k) {
             $raw[$k] = $acc[$k];
         }
         $all[$acc['email']] = $raw;

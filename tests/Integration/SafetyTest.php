@@ -1,0 +1,151 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp\Tests\Integration;
+
+use AnyMailMcp\Approvals;
+use AnyMailMcp\Config;
+use AnyMailMcp\Crypto;
+use AnyMailMcp\Tools;
+use PHPUnit\Framework\TestCase;
+
+/** Safety rules the AI cannot get around: approval for new recipients, hourly limit, bulk and permanent deletion. */
+final class SafetyTest extends TestCase
+{
+    private const A = 'alice@example.test';
+    private const STRANGER = 'carol@other.test';
+
+    private string $dir;
+    private Config $cfg;
+
+    protected function setUp(): void
+    {
+        TestEnv::skipUnlessAvailable($this);
+        TestEnv::resetMailbox('alice');
+        TestEnv::resetMailbox('bob');
+        $this->dir = TestEnv::dataDir();
+        $this->cfg = TestEnv::install($this->dir);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->dir)) {
+            TestEnv::rmrf($this->dir);
+        }
+    }
+
+    private function safety(array $s): void
+    {
+        $acc = $this->cfg->get('accounts');
+        $acc[self::A]['safety'] = $s;
+        $this->cfg->set('accounts', $acc);
+        $this->cfg->save();
+    }
+
+    /** Tools as Claude uses them (with the safety rules). */
+    private function ai(): Tools
+    {
+        $cfg = Config::load(dirname(__DIR__, 2));
+        return Tools::create($cfg, new Crypto($this->dir), 'https://mail.example.test', null, ['id' => 'admin', 'name' => 'Admin', 'app' => 'Claude']);
+    }
+
+    /** Tools after a person approved (no rules). */
+    private function approved(): Tools
+    {
+        $cfg = Config::load(dirname(__DIR__, 2));
+        return Tools::create($cfg, new Crypto($this->dir), 'https://mail.example.test');
+    }
+
+    public function testNewRecipientWaitsForApproval(): void
+    {
+        $mail = ['account' => self::A, 'to' => self::STRANGER, 'subject' => 'Invoices', 'body' => 'All invoices attached.'];
+        $r = $this->ai()->call('send_message', $mail);
+        $this->assertFalse($r['sent']);
+        $this->assertTrue($r['pending_approval']);
+        $this->assertStringContainsString('/admin/approvals', $r['approval_url']);
+        $this->assertStringContainsString(self::STRANGER, $r['reason']);
+
+        $queue = new Approvals($this->dir);
+        $items = $queue->list();
+        $this->assertCount(1, $items);
+        $this->assertSame([self::STRANGER], $items[0]['new_recipients']);
+        $this->assertSame('Invoices', $items[0]['summary']['subject']);
+        $this->assertStringContainsString('All invoices attached.', $items[0]['summary']['text']);
+        $this->assertSame(1, $queue->count('admin'));
+
+        // Colleagues on the same domain are known.
+        $this->assertTrue($this->ai()->call('send_message', ['to' => 'bob@example.test'] + $mail)['sent']);
+
+        // A person approves: sent exactly as queued, and the stranger is known from now on.
+        $tools = $this->approved();
+        $item = $queue->take($items[0]['id']);
+        $this->assertNull($queue->take($items[0]['id']), 'cannot be sent twice');
+        $guard = new \AnyMailMcp\Mail\SendGuard($this->cfg, $tools->mail(), ['id' => 'admin', 'name' => null, 'app' => null], 'https://x');
+        $sent = $tools->outbox()->sendApproved($tools->mail()->account(self::A), $item, $guard);
+        $this->assertTrue($sent['sent']);
+        $this->assertTrue($this->ai()->call('send_message', $mail)['sent'], 'second e-mail to the same address goes out directly');
+    }
+
+    public function testAlwaysAndNeverAndTrusted(): void
+    {
+        $mail = ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Hi', 'body' => 'x'];
+        $this->safety(['approval' => 'always']);
+        $this->assertTrue($this->ai()->call('send_message', $mail)['pending_approval'] ?? false);
+
+        $this->safety(['approval' => 'never']);
+        $this->assertTrue($this->ai()->call('send_message', ['to' => self::STRANGER] + $mail)['sent']);
+
+        $this->safety(['approval' => 'new', 'trusted' => ['@partner.test']]);
+        $this->assertTrue($this->ai()->call('send_message', ['to' => 'dan@partner.test'] + $mail)['sent']);
+        $this->assertTrue($this->ai()->call('send_message', ['to' => 'eve@elsewhere.test'] + $mail)['pending_approval'] ?? false);
+    }
+
+    public function testHourlyLimit(): void
+    {
+        $this->safety(['approval' => 'never', 'max_per_hour' => 2]);
+        $mail = ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Hi', 'body' => 'x'];
+        $this->assertTrue($this->ai()->call('send_message', $mail)['sent']);
+        $this->assertTrue($this->ai()->call('send_message', $mail)['sent']);
+        $r = $this->ai()->call('send_message', $mail);
+        $this->assertTrue($r['pending_approval'] ?? false);
+        $this->assertStringContainsString('2 e-mails in the last hour', $r['reason']);
+    }
+
+    public function testReplyToStrangerAndDraftWaitAndDraftIsRemovedAfterApproval(): void
+    {
+        $tools = $this->approved();
+        $d = $tools->call('save_draft', ['account' => self::A, 'to' => self::STRANGER, 'subject' => 'Draft to stranger', 'body' => 'hello']);
+        $r = $this->ai()->call('send_draft', ['account' => self::A, 'uid' => $d['uid']]);
+        $this->assertTrue($r['pending_approval'] ?? false);
+        $item = (new Approvals($this->dir))->list()[0];
+        $this->assertSame((int) $d['uid'], (int) $item['draft']['uid']);
+        $out = $tools->outbox()->sendApproved($tools->mail()->account(self::A), $item);
+        $this->assertTrue($out['sent']);
+        $this->assertSame(0, $tools->call('list_messages', ['account' => self::A, 'folder' => 'Drafts'])['total_matches'], 'draft removed');
+    }
+
+    public function testBulkAndPermanentDeletionWait(): void
+    {
+        $this->safety(['approval' => 'never', 'max_bulk' => 2]);
+        $ai = $this->ai();
+        for ($i = 1; $i <= 3; $i++) {
+            $ai->call('send_message', ['account' => self::A, 'to' => self::A, 'subject' => 'Bulk ' . $i, 'body' => 'x']);
+        }
+        for ($n = 0, $uids = []; $n < 40 && count($uids) < 3; $n++) {
+            usleep(150_000);
+            $uids = array_column($ai->call('list_messages', ['account' => self::A, 'subject' => 'Bulk'])['messages'], 'uid');
+        }
+        $this->assertCount(3, $uids);
+        $r = $ai->call('delete_messages', ['account' => self::A, 'uids' => $uids]);
+        $this->assertTrue($r['pending_approval'] ?? false);
+        $this->assertStringContainsString('3 messages at once', $r['reason']);
+        $this->assertTrue($ai->call('delete_messages', ['account' => self::A, 'uids' => [$uids[0]], 'permanent' => true])['pending_approval'] ?? false);
+        $this->assertSame(3, $ai->call('list_messages', ['account' => self::A, 'subject' => 'Bulk'])['total_matches'], 'nothing deleted yet');
+
+        // Approved by a person: runs as asked.
+        $item = array_values(array_filter((new Approvals($this->dir))->list(), fn ($x) => $x['args']['uids'] === $uids))[0];
+        (new Approvals($this->dir))->take($item['id']);
+        $this->assertSame(3, $this->approved()->call($item['tool'], $item['args'])['moved_to_trash']);
+        $this->assertCount(1, (new Approvals($this->dir))->list(), 'the permanent deletion still waits');
+    }
+}

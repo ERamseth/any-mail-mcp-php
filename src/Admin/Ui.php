@@ -73,6 +73,12 @@ final class Ui
         return is_string($fixed) && $fixed !== '' && !Http::isLocal() && Http::isHttps($this->cfg) && rtrim($fixed, '/') !== $here ? $here : null;
     }
 
+    /** Requests waiting for the signed-in person (admins: everyone's). Cheap – reads file names only. */
+    public function pendingApprovals(): int
+    {
+        return (new \AnyMailMcp\Approvals($this->cfg->dataDir))->count($this->isAdmin() ? null : $this->userId());
+    }
+
     public function url(string $path): string
     {
         return $this->base . $path;

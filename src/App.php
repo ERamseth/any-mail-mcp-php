@@ -86,7 +86,7 @@ final class App
         $crypto = new Crypto($cfg->dataDir);
         $user = (new Users($cfg))->get($who['user']);
         $log = new ActivityLog($cfg->dataDir);
-        $response = (new McpServer(Tools::create($cfg, $crypto, $base, $user), $log, $who['app'], $who['user'], $user['name'] ?? null))->handle($payload);
+        $response = (new McpServer(Tools::create($cfg, $crypto, $base, $user, ['id' => $who['user'], 'name' => $user['name'] ?? null, 'app' => $who['app']]), $log, $who['app'], $who['user'], $user['name'] ?? null))->handle($payload);
         if ($response === null) {
             http_response_code(202);
             exit;

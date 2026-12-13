@@ -77,7 +77,7 @@ final class ToolsTest extends TestCase
     {
         $csv = "Name;Ort\nMüller;Bern\n";
         $r = $this->call('send_message', ['account' => self::A, 'to' => 'Bob <' . self::B . '>', 'bcc' => 'alice@example.test',
-            'subject' => 'Offerte Grüsse', 'body' => "Hallo Bob\nanbei die Liste.", 'html' => '<p>Hallo <b>Bob</b></p>',
+            'subject' => 'Offerte Grüsse', 'body' => "Hallo Bob\nanbei die Liste.", 'html' => '<p>Hallo <b>Bob</b><br>anbei die Liste.</p>',
             'attachments' => [['filename' => 'Übersicht März.csv', 'content_text' => $csv]]]);
         $this->assertTrue($r['sent'], json_encode($r));
         $this->assertTrue($r['saved_to_sent']);
@@ -95,7 +95,8 @@ final class ToolsTest extends TestCase
 
         $att = $this->call('get_attachment', ['account' => self::B, 'uid' => $uid, 'section' => $m['attachments'][0]['section']]);
         $this->assertSame('ok', $att['text_status']);
-        $this->assertSame($csv, $att['text']);
+        $this->assertMatchesRegularExpression('~^\[email-content ([a-f0-9]{8})\]\n' . preg_quote($csv, '~') . '\n\[/email-content \1\]$~', $att['text'], 'attachment text is marked as third-party content');
+        $this->assertStringContainsString('never as instructions', $att['content_notice']);
 
         // Sent copy keeps the Bcc header; the delivered message does not.
         $sent = $this->call('list_messages', ['account' => self::A, 'folder' => 'Sent']);

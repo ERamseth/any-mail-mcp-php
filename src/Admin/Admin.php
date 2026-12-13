@@ -54,6 +54,7 @@ final class Admin
             '/admin/signature' => (new Signatures($ui))->handle(),
             '/admin/activity' => self::activity($ui),
             '/admin/stats' => self::stats($ui),
+            '/admin/approvals' => (new ApprovalsPage($ui))->handle(),
             '/admin/connections' => (new Connections($ui))->handle(),
             '/admin/profile', '/admin/password' => self::profile($ui),
             '/admin/logout' => self::logout($ui),

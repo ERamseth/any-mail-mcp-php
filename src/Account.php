@@ -14,6 +14,7 @@ namespace AnyMailMcp;
  *   folders      [sent, drafts, trash]   null = detect (SPECIAL-USE flags, then common names)
  *   permissions  [send, move, delete, folders]   all false by default; drafts and flags are always allowed
  *   signature    [text, html, images => [key => file], images_mode => link|embed]
+ *   safety       [approval: new|always|never, trusted: [address or @domain], max_per_hour, max_bulk]   see SendGuard
  */
 final class Account
 {
@@ -48,6 +49,15 @@ final class Account
             'save_sent' => is_bool($a['save_sent'] ?? null) ? $a['save_sent']
                 // These providers file messages sent over SMTP into Sent themselves; appending would duplicate them.
                 : !preg_match('/(^|\.)(gmail\.com|googlemail\.com|office365\.com|outlook\.com)$/', strtolower((string) ($a['smtp']['host'] ?? ''))),
+            'safety' => [
+                'approval' => in_array($a['safety']['approval'] ?? null, ['new', 'always', 'never'], true) ? $a['safety']['approval'] : 'new',
+                'trusted' => array_values(array_unique(array_filter(array_map(
+                    fn ($t) => strtolower(trim((string) $t)),
+                    (array) ($a['safety']['trusted'] ?? []),
+                ), fn ($t) => preg_match('/^(@?[a-z0-9.-]+\.[a-z]{2,}|[^@\s]+@[a-z0-9.-]+\.[a-z]{2,})$/', $t) === 1))),
+                'max_per_hour' => max(1, min(500, (int) ($a['safety']['max_per_hour'] ?? 10))),
+                'max_bulk' => max(1, min(1000, (int) ($a['safety']['max_bulk'] ?? 50))),
+            ],
             'signature' => [
                 'text' => self::str($a['signature']['text'] ?? null),
                 'html' => self::str($a['signature']['html'] ?? null),

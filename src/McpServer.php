@@ -8,7 +8,7 @@ use Throwable;
 /** MCP over Streamable HTTP (stateless, JSON responses, no SSE). */
 final class McpServer
 {
-    public const VERSION = '0.4.0';
+    public const VERSION = '0.5.0';
     private const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
     /** @param string $app name of the connected app, for the activity log */
@@ -89,7 +89,8 @@ final class McpServer
             $this->logCall($name, $args, null, self::short($e));
             return self::toolError('Internal error while running ' . $name . ' (' . self::short($e) . ')');
         }
-        $this->logCall($name, $args, $r, array_key_exists('sent', $r) && $r['sent'] !== true ? (string) ($r['error'] ?? 'not sent') : null);
+        $held = ($r['pending_approval'] ?? false) === true;
+        $this->logCall($name, $args, $r, !$held && array_key_exists('sent', $r) && $r['sent'] !== true ? (string) ($r['error'] ?? 'not sent') : null);
         $content = [];
         if (isset($r['image_data'])) {
             $content[] = ['type' => 'image', 'data' => $r['image_data'], 'mimeType' => $r['image_mime']];
@@ -98,7 +99,7 @@ final class McpServer
         $json = json_encode($r, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         array_unshift($content, ['type' => 'text', 'text' => (string) $json]);
         $out = ['content' => $content];
-        if (array_key_exists('sent', $r) && $r['sent'] !== true) {
+        if (!$held && array_key_exists('sent', $r) && $r['sent'] !== true) {
             $out['isError'] = true;
         }
         return $out;

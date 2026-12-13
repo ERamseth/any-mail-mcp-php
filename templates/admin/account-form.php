@@ -70,6 +70,27 @@ IMAP is for reading, SMTP for sending.</p>
   </fieldset>
 
   <fieldset>
+    <legend>Safety rules</legend>
+    <p class="muted">The server enforces these – Claude cannot get around them, whatever an e-mail tells it. What needs approval waits under
+      <b>Approvals</b> until the person who asked (or an admin) sends it.</p>
+    <?php $sf = $acc['safety']; ?>
+    <label>When sending needs approval</label>
+    <?php foreach (['new' => ['Only for new recipients (recommended)', 'Replies and e-mails to addresses this mailbox wrote to before go out directly – also colleagues on your own domain and the trusted addresses below. The first e-mail to anyone else waits for you. This stops e-mails that trick Claude into sending data to strangers.'],
+        'always' => ['Always', 'Every e-mail waits until a person clicks "Send". Safest, one click more.'],
+        'never' => ['Never', 'E-mails go out directly (only the hourly limit applies).']] as $v => [$l, $h]): ?>
+    <label class="check"><input type="radio" name="safety[approval]" value="<?= $v ?>"<?= $sf['approval'] === $v ? ' checked' : '' ?>> <span><?= $e($l) ?><span class="hint" style="display:block"><?= $e($h) ?></span></span></label>
+    <?php endforeach ?>
+    <label for="trusted">Trusted addresses and domains <span class="muted">(optional, one per line – e.g. <code>accountant@firm.com</code> or <code>@partner.com</code>)</span></label>
+    <textarea id="trusted" name="safety[trusted]" rows="3" style="min-height:70px"><?= $e(implode("\n", $sf['trusted'])) ?></textarea>
+    <div class="grid">
+      <div><label for="mph">Max. e-mails per hour</label><input id="mph" type="number" min="1" max="500" name="safety[max_per_hour]" value="<?= (int) $sf['max_per_hour'] ?>">
+        <p class="hint">More wait for approval.</p></div>
+      <div><label for="mb">Max. messages moved or deleted at once</label><input id="mb" type="number" min="1" max="1000" name="safety[max_bulk]" value="<?= (int) $sf['max_bulk'] ?>">
+        <p class="hint">More – and any permanent deletion – wait for approval.</p></div>
+    </div>
+  </fieldset>
+
+  <fieldset>
     <legend>Who can use this mailbox</legend>
     <p class="muted">These people see this mailbox in their Claude or ChatGPT. Add people under <a href="<?= $e($ui->url('/admin/users')) ?>">People</a>.</p>
     <?php foreach ($people as $id => $label): ?>

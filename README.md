@@ -53,7 +53,11 @@ With shell access an installation can also be configured from the command line: 
 - Admin pages: CSRF tokens, HttpOnly + SameSite=Strict cookies (signed out after 8 h idle, 7 days at most), no JavaScript, strict CSP, HSTS, no framing.
 - The data folder moves outside the web root by itself (`<app>-data` next to the app) whenever the hosting allows it; otherwise it stays protected by `.htaccess` and PHP guards, and admins see a hint.
 - The site address is pinned on the first admin sign-in, so links never depend on the request's Host header.
-- Mind prompt injection: Claude reads e-mails from strangers. Keep mailboxes on *read + drafts* unless sending, moving or deleting is really needed.
+- Protection against hidden instructions in e-mails (prompt injection), enforced by the server:
+  - **Approvals:** e-mails to recipients the mailbox never wrote to wait until a person clicks "Send" (per mailbox: new recipients / always / never; trusted addresses and domains). The approved e-mail is sent exactly as shown.
+  - **Limits:** more than N e-mails per hour, moving or deleting many messages at once, and permanent deletion wait for approval.
+  - **Only what a reader sees:** hidden HTML (display:none, tiny or white text, off-screen), a differing plain-text version and invisible Unicode characters are removed before the AI reads an e-mail; the AI gets a warning when something was hidden.
+  - **Marked content:** e-mail and attachment text reaches the AI between random markers that a sender cannot fake, labelled as data, not instructions.
 
 ## Help with setup
 

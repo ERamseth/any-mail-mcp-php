@@ -9,6 +9,10 @@ $ago = function (?int $t): string {
 $perm = fn (array $a) => implode(', ', array_keys(array_filter($a['permissions']))) ?: 'read + drafts only';
 $q = fn (string $email) => rawurlencode($email);
 ?>
+<?php if (($waiting = $ui->pendingApprovals()) > 0): ?>
+  <div class="alert warn"><b><?= $waiting ?> request<?= $waiting === 1 ? '' : 's' ?> waiting for approval</b> – e.g. an e-mail to a new recipient.
+    <a href="<?= $e($ui->url('/admin/approvals')) ?>">Review now</a></div>
+<?php endif ?>
 <?php if (!empty($otherAddress)): ?>
   <form method="post" class="alert warn"><?= $ui->csrf() ?>This site is set up for <b><?= $e($ui->base) ?></b>, but you opened it as <b><?= $e($otherAddress) ?></b>.
     If the address changed for good: <button class="small" name="action" value="use_address">Use <?= $e($otherAddress) ?></button></form>

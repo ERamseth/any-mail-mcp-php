@@ -92,6 +92,9 @@ final class ActivityLog
             'rename_folder' => [($a['folder'] ?? '') . ' → ' . ($a['new_name'] ?? '')],
             default => [],
         };
+        if (($result['pending_approval'] ?? false) === true) {
+            $parts[] = 'waiting for approval';
+        }
         return implode(' · ', array_filter(array_map('strval', $parts), fn ($p) => $p !== ''));
     }
 
