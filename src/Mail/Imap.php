@@ -98,36 +98,61 @@ final class Imap
         return $f;
     }
 
-    /** Sent / Drafts / Trash: configured name, else SPECIAL-USE flag, else a common name. */
-    public function specialFolder(string $kind): ?string
+    /** Resolve message-folder aliases only; folder creation, renaming and deletion remain literal. */
+    public function resolveFolderName(string $name): string
+    {
+        $kind = ['sent' => 'sent', 'drafts' => 'drafts', 'trash' => 'trash', 'spam' => 'junk'][strtolower($name)] ?? null;
+        if ($kind === null) {
+            return $name;
+        }
+        $folders = $this->folders();
+        foreach ($folders as $f) {
+            if ($f['name'] === $name) {
+                return $name;
+            }
+        }
+        $resolved = $this->specialFolder($kind, true);
+        foreach ($folders as $f) {
+            if ($f['name'] === $resolved && !in_array('\\noselect', array_map('strtolower', $f['flags']), true)) {
+                return $resolved;
+            }
+        }
+        throw new UserError('Folder not found: "' . $name . '". Use list_folders to see the exact names.');
+    }
+
+    /** Configured name, else SPECIAL-USE flag, else a known common name. Alias lookup requires a unique match. */
+    public function specialFolder(string $kind, bool $unique = false): ?string
     {
         $configured = $this->account['folders'][$kind] ?? null;
         if ($configured !== null) {
             return $configured;
         }
-        $folders = $this->folders();
-        foreach ($folders as $f) {
-            if ($f['special'] === $kind) {
-                return $f['name'];
-            }
+        $folders = array_values(array_filter($this->folders(),
+            fn ($f) => !in_array('\\noselect', array_map('strtolower', $f['flags']), true)));
+        $flagged = array_values(array_filter($folders, fn ($f) => $f['special'] === $kind));
+        if ($flagged !== []) {
+            return !$unique || count($flagged) === 1 ? $flagged[0]['name'] : null;
         }
         $candidates = [
             'sent' => ['Sent', 'Sent Items', 'Sent Messages', 'Gesendet', 'Gesendete Elemente', 'Gesendete Objekte', 'Envoyés', '[Gmail]/Sent Mail'],
             'drafts' => ['Drafts', 'Entwürfe', 'Brouillons', '[Gmail]/Drafts'],
             'trash' => ['Trash', 'Deleted Items', 'Deleted Messages', 'Papierkorb', 'Gelöschte Elemente', 'Corbeille', '[Gmail]/Trash', '[Gmail]/Bin'],
+            'junk' => ['Spam', 'Junk', 'Junk E-mail', '[Gmail]/Spam'],
         ][$kind] ?? [];
         $byLower = [];
         foreach ($folders as $f) {
-            $byLower[strtolower($f['name'])] = $f['name'];
+            $byLower[strtolower($f['name'])][] = $f['name'];
         }
+        $matches = [];
         foreach ($candidates as $c) {
             foreach ([$c, 'INBOX.' . $c, 'INBOX/' . $c] as $n) {
-                if (isset($byLower[strtolower($n)])) {
-                    return $byLower[strtolower($n)];
+                foreach ($byLower[strtolower($n)] ?? [] as $match) {
+                    $matches[] = $match;
                 }
             }
         }
-        return null;
+        $matches = array_values(array_unique($matches));
+        return $matches !== [] && (!$unique || count($matches) === 1) ? $matches[0] : null;
     }
 
     public function requireSpecial(string $kind): string

@@ -8,7 +8,7 @@ use Throwable;
 /** MCP over Streamable HTTP (stateless, JSON responses, no SSE). */
 final class McpServer
 {
-    public const VERSION = '1.0.1';
+    public const VERSION = '1.0.2';
     private const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
     /** @param string $app name of the connected app, for the activity log */

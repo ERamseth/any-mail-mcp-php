@@ -53,7 +53,7 @@ final class Tools
         $i = fn (string $d = '') => ['type' => 'integer', 'minimum' => 1] + ($d !== '' ? ['description' => $d] : []);
         $b = fn (string $d = '') => ['type' => 'boolean'] + ($d !== '' ? ['description' => $d] : []);
         $acc = ['account' => $s('Account e-mail address from list_accounts')];
-        $fld = ['folder' => $s('Folder name from list_folders, default INBOX')];
+        $fld = ['folder' => $s('Folder name from list_folders, default INBOX; Sent, Drafts, Trash and Spam resolve by role only when no exact folder exists')];
         $uids = [
             'uid' => $i('Message UID'),
             'uids' => ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 1], 'minItems' => 1, 'maxItems' => 100, 'description' => 'Several UIDs (max 100), instead of uid'],
@@ -79,7 +79,7 @@ final class Tools
             'since' => $s('On or after date, YYYY-MM-DD'), 'before' => $s('Before date, YYYY-MM-DD'),
             'unseen' => $b('true = only unread, false = only read'), 'flagged' => $b('true = only flagged, false = only unflagged'),
             'answered' => $b('true = only answered, false = only unanswered'),
-            'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'description' => 'Max results, default 20'],
+            'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'description' => 'Max results, 1–100, default 20'],
             'offset' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Skip this many of the newest matches (paging)'],
         ];
         $send = ['send' => $b('true = send now (only after the user approved the final text); default false = save as draft')];
@@ -91,7 +91,7 @@ final class Tools
             ['list_accounts', 'List the configured mailboxes and what each may do (send, move, delete, folders).', [], [], $ro + ['openWorldHint' => false]],
             ['list_folders', 'List the folders of a mailbox, with roles (sent, drafts, trash). with_counts adds total and unread counts.',
                 $acc + ['with_counts' => $b('Include message and unread counts (slower)')], ['account'], $ro],
-            ['list_messages', 'List or search messages in a folder, newest first, with optional filters (sender, subject, text, dates, unread, flagged) and paging.' . self::UNTRUSTED,
+            ['list_messages', 'List or search messages in a folder, newest first, with optional filters (sender, subject, text, dates, unread, flagged) and paging (limit 1–100, default 20).' . self::UNTRUSTED,
                 $acc + $fld + $filters, ['account'], $ro],
             ['read_message', 'Read a message: headers, text, attachment list (with sections for get_attachment) and calendar invitation details. Does not mark it read unless mark_seen is true.' . self::UNTRUSTED,
                 $acc + $fld + ['uid' => $i(), 'mark_seen' => $b('Mark the message as read'), 'include_html' => $b('Also return the raw HTML body')], ['account', 'uid'], $ro],
@@ -171,6 +171,13 @@ final class Tools
         $o = $this->outbox;
         $acc = $m->account((string) $args['account']);
         $folder = (string) ($args['folder'] ?? 'INBOX');
+        // Resolve before approvals so the queued action and permanent-delete checks use the real folder.
+        if (isset($args['folder']) && !in_array($name, ['create_folder', 'rename_folder', 'delete_folder'], true)) {
+            $folder = $args['folder'] = $m->imap($acc)->resolveFolderName($folder);
+        }
+        if ($name === 'move_messages') {
+            $args['target_folder'] = $m->imap($acc)->resolveFolderName($args['target_folder']);
+        }
         $bool = fn (string $k) => isset($args[$k]) ? (bool) $args[$k] : null;
 
         if ($this->guard !== null && ($held = $this->holdBulk($name, $acc, $folder, $args)) !== null) {
@@ -259,9 +266,16 @@ final class Tools
 
     private function checkType(string $key, mixed $v, array $schema): void
     {
+        if (($schema['type'] ?? null) === 'integer' && is_int($v)
+            && ($v < ($schema['minimum'] ?? PHP_INT_MIN) || $v > ($schema['maximum'] ?? PHP_INT_MAX))) {
+            $bounds = isset($schema['minimum'], $schema['maximum'])
+                ? 'between ' . $schema['minimum'] . ' and ' . $schema['maximum']
+                : (isset($schema['minimum']) ? 'at least ' . $schema['minimum'] : 'at most ' . $schema['maximum']);
+            throw new UserError('Invalid value for ' . $key . ' (expected integer ' . $bounds . ', received ' . $v . ')');
+        }
         $ok = match ($schema['type'] ?? null) {
             'string' => is_string($v) && strlen($v) <= (in_array($key, ['body', 'html', 'content_text', 'content_base64'], true) ? 25_000_000 : 10_000),
-            'integer' => is_int($v) && $v >= ($schema['minimum'] ?? PHP_INT_MIN) && $v <= ($schema['maximum'] ?? PHP_INT_MAX),
+            'integer' => is_int($v),
             'boolean' => is_bool($v),
             'array' => is_array($v) && array_is_list($v) && count($v) <= ($schema['maxItems'] ?? 1000)
                 && (($schema['items']['type'] ?? null) !== 'integer' || array_filter($v, fn ($x) => !is_int($x) || $x < 1) === []),
