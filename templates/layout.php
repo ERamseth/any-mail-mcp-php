@@ -43,7 +43,7 @@ header .avatar{width:24px;height:24px;flex:none;border-radius:50%;background:var
 header .role{font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);padding:1px 6px;border-radius:999px}
 header button.signout{background:none;color:var(--muted);padding:7px;border-radius:8px;display:inline-grid;place-items:center}
 header button.signout:hover{background:var(--bg);color:var(--fg)}
-nav.top.many .tabs a{padding:7px 9px;gap:6px}nav.top.many .tabs a svg{display:none}
+
 nav.top .count-badge{background:#c77700;color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:1px 6px;margin-left:2px}
 .approval{border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0}.approval-head{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:space-between;margin-bottom:8px}
 .small-alert{font-size:13.5px;padding:7px 10px;margin:6px 0}

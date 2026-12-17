@@ -209,53 +209,34 @@ final class Config
     {
         $this->ensureDataDir();
         $file = $this->dataDir . '/config.php';
-        $lock = fopen($file . '.lock', 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
-            throw new RuntimeException('Cannot lock config.php');
-        }
-        try {
+        FileStore::locked($file, function () use ($file): void {
             if (function_exists('opcache_invalidate')) {
                 @opcache_invalidate($file, true);
             }
-            $data = self::merge($this->base, $this->data, self::read($file));
-            $php = "<?php\n// any-mail-mcp-php configuration. Managed by setup/admin; edit with care.\nreturn "
-                . var_export($data, true) . ";\n";
-            self::atomicWrite($file, $php);
-            if (function_exists('opcache_invalidate')) {
-                @opcache_invalidate($file, true);
+            $current = self::read($file);
+            $this->data = self::merge($this->base, $this->data, $current);
+            if ($this->data !== $current) {
+                self::atomicWrite($file, "<?php\n// any-mail-mcp-php configuration. Managed by setup/admin; edit with care.\nreturn "
+                    . var_export($this->data, true) . ";\n");
+                if (function_exists('opcache_invalidate')) {
+                    @opcache_invalidate($file, true);
+                }
             }
-            $this->data = $this->base = $data;
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-        }
+            $this->base = $this->data;
+        });
     }
 
-    /** Applies the difference between $base and $ours to $current, entry by entry inside maps. */
-    private static function merge(array $base, array $ours, array $current): array
+    /** Applies the difference between $base and $ours to $current: per setting, and per entry of a setting that is a map. */
+    private static function merge(array $base, array $ours, array $current, bool $entries = true): array
     {
         $isMap = fn (mixed $v): bool => is_array($v) && ($v === [] || !array_is_list($v));
-        foreach (array_unique(array_merge(array_keys($base), array_keys($ours))) as $k) {
-            $was = $base[$k] ?? null;
-            $now = $ours[$k] ?? null;
-            if ($now === $was && array_key_exists($k, $ours) === array_key_exists($k, $base)) {
-                continue;
-            }
-            if ($isMap($was) && $isMap($now) && $isMap($current[$k] ?? null)) {
-                foreach (array_unique(array_merge(array_keys($was), array_keys($now))) as $entry) {
-                    if (($now[$entry] ?? null) === ($was[$entry] ?? null) && array_key_exists($entry, $now) === array_key_exists($entry, $was)) {
-                        continue;
-                    }
-                    if (array_key_exists($entry, $now)) {
-                        $current[$k][$entry] = $now[$entry];
-                    } else {
-                        unset($current[$k][$entry]);
-                    }
-                }
-            } elseif (array_key_exists($k, $ours)) {
-                $current[$k] = $now;
-            } else {
+        foreach (array_keys($base + $ours) as $k) {
+            if (!array_key_exists($k, $ours)) {
                 unset($current[$k]);
+            } elseif (!array_key_exists($k, $base) || $base[$k] !== $ours[$k]) {
+                $current[$k] = $entries && $isMap($base[$k] ?? null) && $isMap($ours[$k]) && $isMap($current[$k] ?? null)
+                    ? self::merge($base[$k], $ours[$k], $current[$k], false)
+                    : $ours[$k];
             }
         }
         return $current;

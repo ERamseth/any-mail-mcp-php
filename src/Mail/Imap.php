@@ -4,14 +4,14 @@ declare(strict_types=1);
 namespace AnyMailMcp\Mail;
 
 use AnyMailMcp\UserError;
-use DirectoryTree\ImapEngine\BodyStructureCollection;
 use DirectoryTree\ImapEngine\BodyStructurePart;
+use DirectoryTree\ImapEngine\Connection\ImapQueryBuilder;
 use DirectoryTree\ImapEngine\Connection\Streams\ImapStream;
 use DirectoryTree\ImapEngine\Exceptions\ImapCommandException;
+use DirectoryTree\ImapEngine\Folder;
 use DirectoryTree\ImapEngine\FolderInterface;
 use DirectoryTree\ImapEngine\Mailbox;
 use DirectoryTree\ImapEngine\MessageInterface;
-use DirectoryTree\ImapEngine\MessageQuery;
 use DirectoryTree\ImapEngine\Support\Str;
 use Throwable;
 
@@ -112,7 +112,8 @@ final class Imap
         if (isset($this->folderObjects[$name])) {
             return $this->folderObjects[$name];
         }
-        $f = $this->mailbox()->folders()->find($name);
+        // INBOX always exists (RFC 3501), so it needs no lookup.
+        $f = $name === 'INBOX' ? new Folder($this->mailbox(), $name) : $this->mailbox()->folders()->find($name);
         if ($f === null) {
             throw new UserError('Folder not found: "' . $name . '". Use list_folders to see the exact names.');
         }
@@ -283,24 +284,19 @@ final class Imap
     /** Header/flag summaries for the given UIDs, in the given order. */
     public function summaries(string $folder, array $uids): array
     {
-        if ($uids === []) {
-            return [];
-        }
         $by = $this->fetchMany($folder, $uids, false);
         return array_values(array_map(fn ($u) => $this->summary($by[$u]), array_filter($uids, fn ($u) => isset($by[$u]))));
     }
 
     public function fetch(string $folder, int $uid, bool $structure = true): MessageInterface
     {
-        $m = $this->query($folder, $structure)->find($uid);
-        if ($m === null) {
-            throw new UserError('Message UID ' . $uid . ' not found in "' . $folder . '"');
-        }
-        return $m;
+        $this->folder($folder)->select(true);
+        return $this->fetchMany($folder, [$uid], $structure)[$uid] ?? throw self::notFound($folder, $uid);
     }
 
     /**
      * Several messages in one request, like fetch(); UIDs that no longer exist are left out.
+     * A folder that is selected already (by the search that found the UIDs) is not selected again.
      * @return array<int, MessageInterface> by UID
      */
     public function fetchMany(string $folder, array $uids, bool $structure = true): array
@@ -308,26 +304,34 @@ final class Imap
         if ($uids === []) {
             return [];
         }
+        $this->folder($folder)->select();
+        $q = $this->query($folder)->withHeaders()->withFlags()->withSize();
         $by = [];
-        foreach ($this->query($folder, $structure)->uid($uids)->get() as $m) {
+        foreach (($structure ? $q->withBodyStructure() : $q)->byUids($uids) as $m) {
             $by[$m->uid()] = $m;
         }
         return $by;
     }
 
-    private function query(string $folder, bool $structure): MessageQuery
+    /** A query on the folder without selecting it (unlike messages() of the library). */
+    private function query(string $folder): UidQuery
     {
-        $q = $this->folder($folder)->messages()->withHeaders()->withFlags()->withSize();
-        return $structure ? $q->withBodyStructure() : $q;
+        return new UidQuery($this->folder($folder), new ImapQueryBuilder());
     }
 
-    public function summary(MessageInterface $m): array
+    private static function notFound(string $folder, int $uid): UserError
+    {
+        return new UserError('Message UID ' . $uid . ' not found in "' . $folder . '"');
+    }
+
+    /** @param int $hidden increased by the number of invisible characters removed from the header texts */
+    public function summary(MessageInterface $m, int &$hidden = 0): array
     {
         return [
             'uid' => $m->uid(),
-            'subject' => Visible::cleanText((string) $m->subject())[0],
-            'from' => Visible::cleanText(self::fmt($m->from()))[0],
-            'to' => Visible::cleanText(implode(', ', array_map([self::class, 'fmt'], $m->to())))[0],
+            'subject' => Visible::cleanAll((string) $m->subject(), $hidden),
+            'from' => Visible::cleanAll(self::fmt($m->from()), $hidden),
+            'to' => Visible::cleanAll(self::fmtList($m->to()), $hidden),
             'date' => $m->date()?->toRfc2822String() ?? '',
             'seen' => self::hasFlag($m, '\\seen'),
             'flagged' => self::hasFlag($m, '\\flagged'),
@@ -336,10 +340,10 @@ final class Imap
         ];
     }
 
-    /** Raw header block of a fetched message. */
-    public function rawHeader(MessageInterface $m): string
+    /** Header map of a fetched message, see Mime::parseHeaders(). */
+    public static function headers(MessageInterface $m): array
     {
-        return $m->head();
+        return Mime::parseHeaders($m->head());
     }
 
     /**
@@ -353,9 +357,9 @@ final class Imap
         if ($structure === null) {
             return $out;
         }
-        foreach ($this->leaves($structure) as $p) {
+        foreach ($structure->flatten() as $p) {
             $name = $p->filename() !== null ? Mime::decodeHeader($p->filename()) : '';
-            $type = strtolower($p->type() . '/' . $p->subtype());
+            $type = strtolower($p->contentType());
             $isBody = $name === '' && in_array($type, ['text/plain', 'text/html', 'text/calendar'], true);
             if ($isBody) {
                 $key = ['text/plain' => 'text', 'text/html' => 'html', 'text/calendar' => 'calendar'][$type];
@@ -393,7 +397,7 @@ final class Imap
         $structure = $m->bodyStructure();
         $p = $structure?->find($section);
         if ($p === null && $section === '1' && $structure !== null) {
-            $leaves = $this->leaves($structure);
+            $leaves = $structure->flatten();
             $p = count($leaves) === 1 ? $leaves[0] : null;
         }
         if (!$p instanceof BodyStructurePart) {
@@ -403,7 +407,7 @@ final class Imap
             throw new UserError(sprintf('Attachment is %.1f MB; the limit here is %.1f MB', self::decodedSize($p) / 1e6, $maxBytes / 1e6));
         }
         $name = $p->filename() !== null ? Visible::cleanText(Mime::decodeHeader($p->filename()))[0] : 'part-' . $section;
-        return ['name' => $name, 'mime' => strtolower($p->type() . '/' . $p->subtype()), 'data' => $this->decodePart($m, $p, false)];
+        return ['name' => $name, 'mime' => strtolower($p->contentType()), 'data' => $this->decodePart($m, $p, false)];
     }
 
     /** Whether the message carries the \Draft flag (set by mail programs on drafts, never by our tools on other mail). */
@@ -421,14 +425,20 @@ final class Imap
     /** The complete message (header + body, as a string via (string)) with its flags, e.g. to send a stored draft as is. */
     public function raw(string $folder, int $uid): MessageInterface
     {
-        return $this->folder($folder)->messages()->withHeaders()->withFlags()->withBody()->find($uid)
-            ?? throw new UserError('Message UID ' . $uid . ' not found in "' . $folder . '"');
+        $this->folder($folder)->select(true);
+        return $this->query($folder)->withHeaders()->withFlags()->withBody()->byUids([$uid])->first() ?? throw self::notFound($folder, $uid);
     }
 
     /** @param array<string, bool> $flags seen/flagged/answered => set or clear */
     public function setFlags(string $folder, array $uids, array $flags): void
     {
         $this->assertExist($folder, $uids);
+        $this->storeFlags($uids, $flags);
+    }
+
+    /** setFlags() for messages just fetched, whose folder is still selected. */
+    public function storeFlags(array $uids, array $flags): void
+    {
         $conn = $this->mailbox()->connection();
         foreach ($flags as $k => $on) {
             $conn->store(['\\' . ucfirst($k)], $uids, mode: $on ? '+' : '-');
@@ -483,7 +493,7 @@ final class Imap
     /** Stores a message; returns the new UID when the server reports it (UIDPLUS). */
     public function append(string $folder, string $message, array $flags = []): ?int
     {
-        $uid = $this->folder($folder)->messages()->append($message, $flags);
+        $uid = $this->query($folder)->append($message, $flags);
         return $uid > 0 ? $uid : null;
     }
 
@@ -510,19 +520,6 @@ final class Imap
         }
     }
 
-    /** @return list<BodyStructurePart> leaf parts in IMAP section order */
-    private function leaves(BodyStructureCollection|BodyStructurePart $node): array
-    {
-        if ($node instanceof BodyStructurePart) {
-            return [$node];
-        }
-        $out = [];
-        foreach ($node->parts() as $child) {
-            array_push($out, ...$this->leaves($child));
-        }
-        return $out;
-    }
-
     private function decodePart(MessageInterface $m, BodyStructurePart $p, bool $asText): string
     {
         $raw = (string) $m->bodyPart($p->partNumber(), true);
@@ -545,9 +542,7 @@ final class Imap
                 }
                 $data = is_string($conv) ? $conv : $data;
             }
-            if (!mb_check_encoding($data, 'UTF-8')) {
-                $data = mb_convert_encoding($data, 'UTF-8', 'Windows-1252');
-            }
+            $data = Mime::toUtf8($data);
         }
         return $data;
     }
@@ -556,6 +551,12 @@ final class Imap
     {
         $size = (int) $p->size();
         return strtolower((string) $p->encoding()) === 'base64' ? (int) floor($size * 3 / 4) : $size;
+    }
+
+    /** @param list<object> $addrs */
+    public static function fmtList(array $addrs): string
+    {
+        return implode(', ', array_map([self::class, 'fmt'], $addrs));
     }
 
     public static function fmt(?object $addr): string

@@ -91,21 +91,12 @@ final class Visible
         }
         $hidden = 0;
         $xp = new DOMXPath($doc);
-        foreach (iterator_to_array($xp->query('//head|//script|//style|//template|//title') ?: []) as $n) {
+        foreach (iterator_to_array($xp->query('//head|//script|//style|//template|//title|//comment()') ?: []) as $n) {
             $n->parentNode?->removeChild($n);
         }
-        foreach (iterator_to_array($xp->query('//comment()') ?: []) as $n) {
-            $n->parentNode?->removeChild($n);
-        }
-        $remove = [];
-        foreach ($xp->query('//body//*') ?: [] as $el) {
-            if ($el instanceof DOMElement && self::isHidden($el)) {
-                $remove[] = $el;
-            }
-        }
-        foreach ($remove as $el) {
-            if ($el->parentNode === null || !self::attached($el)) {
-                continue; // inside an element that was removed already
+        foreach (iterator_to_array($xp->query('//body//*') ?: []) as $el) {
+            if (!self::attached($el) || !self::isHidden($el)) {
+                continue; // visible, or inside an element that was removed already
             }
             $hidden += mb_strlen(trim(preg_replace('/\s+/u', ' ', $el->textContent) ?? ''));
             $el->parentNode->removeChild($el);

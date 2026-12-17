@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace AnyMailMcp\Mail;
 
 use AnyMailMcp\UserError;
+use ZBateson\MailMimeParser\Header\AddressHeader;
+use ZBateson\MailMimeParser\Header\IHeader;
 use finfo;
 
 /**
@@ -114,9 +116,9 @@ final class Mime
         $n = $att['name'];
         // Every parameter on its own line and long names split, so no header line gets near the
         // 998-character limit: encoded words (read by most programs) plus RFC 2231 continuations.
-        $quoted = '"' . (preg_match('/^[\x20-\x7e]*$/', $n) === 1 ? $n : self::encodedWord($n)) . '"';
+        $quoted = '"' . self::encodedWord($n) . '"';
         $disp = 'Content-Disposition: attachment;' . "\r\n filename=" . $quoted;
-        if (preg_match('/^[\x20-\x7e]*$/', $n) !== 1) {
+        if (!self::isAscii($n)) {
             preg_match_all('/(?:%[0-9A-F]{2}|[^%]){1,20}/', rawurlencode($n), $chunks);
             if (count($chunks[0]) === 1) {
                 $disp .= ";\r\n filename*=UTF-8''" . $chunks[0][0];
@@ -176,6 +178,12 @@ final class Mime
         return array_values($out);
     }
 
+    /** @return list<string> plain addresses of a parsed To/Cc/... header; text in a display name is never taken for one */
+    public static function headerAddresses(?IHeader $h): array
+    {
+        return $h instanceof AddressHeader ? array_map(fn ($a) => $a->getEmail(), $h->getAddresses()) : [];
+    }
+
     /** Plain text as HTML: escaped, line breaks kept. */
     public static function textToHtml(string $text): string
     {
@@ -201,12 +209,12 @@ final class Mime
     }
 
     /**
-     * RFC 2047 encoded word(s) for non-ASCII text. Folded into words of at most 75 characters on separate lines
-     * (RFC 2047 limit; keeps long subjects under the line limit), except inside quoted parameters ($fold false).
+     * RFC 2047 encoded word(s) for non-ASCII text, each at most 75 characters (RFC 2047 limit) and on its own line.
+     * Printable ASCII stays as it is, quoted where needed in the name before an address ($phrase).
      */
     public static function encodedWord(string $s, bool $phrase = false): string
     {
-        if (preg_match('/^[\x20-\x7e]*$/', $s)) {
+        if (self::isAscii($s)) {
             return $phrase && preg_match('/[()<>@,;:\\\\".\[\]]/', $s) ? '"' . $s . '"' : $s;
         }
         if (!mb_check_encoding($s, 'UTF-8')) {
@@ -215,27 +223,26 @@ final class Mime
         return self::base64Words($s);
     }
 
-    /** The subject, folded at spaces when long (a word too long for one line is encoded instead). */
+    /** The subject, folded at spaces when long (or encoded where that does not work). */
     private static function subject(string $s): string
     {
-        if (preg_match('/^[\x20-\x7e]*$/', $s) !== 1) {
+        if (strlen($s) <= 70 || !self::isAscii($s)) {
             return self::encodedWord($s);
         }
-        if (strlen($s) <= 70) {
-            return $s;
-        }
-        $words = explode(' ', $s);
-        if (max(array_map('strlen', $words)) > 900) {
-            return self::base64Words($s);
-        }
-        $lines = [''];
-        foreach ($words as $i => $w) {
-            if ($i > 0 && $w !== '' && strlen(end($lines)) + strlen($w) > 76 && trim(end($lines)) !== '') {
-                $lines[] = '';
-            }
-            $lines[array_key_last($lines)] .= ($i > 0 ? ' ' : '') . $w;
-        }
-        return implode("\r\n", $lines); // each continuation line starts with the space that separated the words
+        // A word too long for one line, or spaces that folding would lose: encode instead.
+        return preg_match('/[^ ]{901}|  |^ | $/D', $s) ? self::base64Words($s) : wordwrap($s, 76, "\r\n ");
+    }
+
+    /** Printable ASCII only. */
+    private static function isAscii(string $s): bool
+    {
+        return preg_match('/^[\x20-\x7e]*$/D', $s) === 1;
+    }
+
+    /** Text that is not UTF-8 is taken as Windows-1252, the usual culprit. */
+    public static function toUtf8(string $s): string
+    {
+        return mb_check_encoding($s, 'UTF-8') ? $s : mb_convert_encoding($s, 'UTF-8', 'Windows-1252');
     }
 
     /** UTF-8 text as encoded words of at most 45 bytes, one per line. */

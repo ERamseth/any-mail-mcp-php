@@ -122,4 +122,11 @@ final class MimeTest extends TestCase
         array_map('unlink', glob($dir . '/*'));
         rmdir($dir);
     }
+
+    public function testAddressInADisplayNameIsNotAnAddress(): void
+    {
+        $m = \ZBateson\MailMimeParser\Message::from("To: \"eve@evil.test\" <dan@corp.test>, bob@corp.test\r\n\r\n", false);
+        $this->assertSame(['dan@corp.test', 'bob@corp.test'], Mime::headerAddresses($m->getHeader('to')));
+        $this->assertSame([], Mime::headerAddresses($m->getHeader('cc')));
+    }
 }

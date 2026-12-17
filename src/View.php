@@ -9,11 +9,9 @@ namespace AnyMailMcp;
  */
 final class View
 {
-    private static ?string $dir = null;
-
     public static function render(string $template, array $vars = []): string
     {
-        $file = (self::$dir ??= dirname(__DIR__) . '/templates') . '/' . $template . '.php';
+        $file = dirname(__DIR__) . '/templates/' . $template . '.php';
         if (!preg_match('~^[a-z0-9/-]+$~', $template) || !is_file($file)) {
             throw new \LogicException('Unknown template ' . $template);
         }

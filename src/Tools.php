@@ -208,17 +208,17 @@ final class Tools
         if (!in_array($name, ['move_messages', 'delete_messages'], true)) {
             return null;
         }
-        Account::requirePermission($acc, $name === 'move_messages' ? 'move' : 'delete', $name === 'move_messages' ? 'Moving messages' : 'Deleting messages');
+        $move = $name === 'move_messages';
+        Account::requirePermission($acc, $move ? 'move' : 'delete');
         $uids = $this->uids($args);
         $max = $acc['safety']['max_bulk'];
         $im = $this->mail->imap($acc);
-        $permanent = $name === 'delete_messages' && (($args['permanent'] ?? false) === true
-            || strcasecmp($folder, (string) $im->specialFolder('trash')) === 0);
+        $permanent = !$move && $this->mail->deletesForGood($acc, $folder, ($args['permanent'] ?? false) === true);
         // Mail in Sent counts as "written to before" and drafts may be deleted when replaced or sent,
         // so moving other messages there would get around the recipient and delete rules.
         $protected = array_map('strtolower', array_filter([$im->specialFolder('sent'), $im->specialFolder('drafts')]));
         // A folder named like Sent or Drafts may become that folder later, so it counts too.
-        $intoProtected = $name === 'move_messages' && (in_array(strtolower((string) $args['target_folder']), $protected, true)
+        $intoProtected = $move && (in_array(strtolower((string) $args['target_folder']), $protected, true)
             || in_array(Imap::specialKindOf((string) $args['target_folder']), ['sent', 'drafts'], true));
         $reason = match (true) {
             $permanent => 'Permanent deletion cannot be undone.',
@@ -229,7 +229,7 @@ final class Tools
         if ($reason === null) {
             return null;
         }
-        $what = $name === 'move_messages'
+        $what = $move
             ? 'Move ' . count($uids) . ' message(s) from ' . $folder . ' to ' . $args['target_folder']
             : ($permanent ? 'Delete ' . count($uids) . ' message(s) in ' . $folder . ' for good' : 'Move ' . count($uids) . ' message(s) from ' . $folder . ' to the trash');
         return $this->guard->holdTool($acc, $name, $args, $reason, $what);
@@ -239,7 +239,7 @@ final class Tools
     {
         $send = ($args['send'] ?? false) === true;
         if ($send) {
-            Account::requirePermission($acc, 'send', 'Sending');
+            Account::requirePermission($acc, 'send');
         }
         $c = $this->outbox->composeRelated($acc, $folder, $args['uid'], $args, $forward);
         return $send ? $this->outbox->sendMessage($acc, $c) : $this->outbox->saveDraft($acc, $c);

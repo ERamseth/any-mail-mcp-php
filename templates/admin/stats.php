@@ -1,5 +1,5 @@
 <?php /** @var array $s @var int $days @var ?string $person @var array<string, string> $names @var array<string, string> $people id => name (admins with a team)
- *  @var int $peopleTotal @var int $mailboxesTotal @var AnyMailMcp\Admin\Ui $ui @var Closure $e */
+ *  @var int $peopleTotal @var int $mailboxesTotal @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view */
 $admin = $ui->isAdmin();
 $t = $s['totals'];
 $n = fn (int $x) => number_format($x, 0, '.', "\u{2009}");
@@ -29,12 +29,7 @@ $share = fn (int $v, int $of) => $of > 0 ? max(2, (int) round(100 * $v / $of)) :
       <option value="<?= $v ?>"<?= $v === $days ? ' selected' : '' ?>><?= $l ?></option>
     <?php endforeach ?>
   </select>
-  <?php if ($people !== []): ?>
-  <select name="person" aria-label="Person">
-    <option value="">Everyone</option>
-    <?php foreach ($people as $id => $pn): ?><option value="<?= $e($id) ?>"<?= (string) $id === $person ? ' selected' : '' ?>><?= $e($pn) ?></option><?php endforeach ?>
-  </select>
-  <?php endif ?>
+  <?= $view('partials/person-select', ['people' => $people, 'person' => $person]) ?>
   <button class="secondary small">Show</button>
 </form>
 

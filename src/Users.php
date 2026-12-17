@@ -28,13 +28,13 @@ final class Users
     {
     }
 
-    /** @return array<string, array> id => normalized user */
+    /** @return array<string, array> id => normalized user, with its id (PHP turns all-digit keys of older installations into ints) */
     public function all(): array
     {
         $out = [];
         foreach ((array) $this->cfg->get('users', []) as $id => $u) {
             if (is_array($u)) {
-                $out[(string) $id] = self::normalize($u);
+                $out[$id] = ['id' => (string) $id] + self::normalize($u);
             }
         }
         uasort($out, fn ($a, $b) => [$a['role'] !== 'admin', strtolower($a['name'])] <=> [$b['role'] !== 'admin', strtolower($b['name'])]);
@@ -49,9 +49,9 @@ final class Users
     public function idByLogin(string $login): ?string
     {
         $login = strtolower(trim($login));
-        foreach ($this->all() as $id => $u) {
+        foreach ($this->all() as $u) {
             if ($login !== '' && $u['login'] === $login) {
-                return (string) $id; // ids of older installations may be all digits, which PHP keys turn into ints
+                return $u['id'];
             }
         }
         return null;
@@ -129,14 +129,15 @@ final class Users
             return null;
         }
         $hash = hash('sha256', $token);
-        foreach ($this->all() as $id => $u) {
+        foreach ($this->all() as $u) {
             if ($u['invite_hash'] !== null && hash_equals($u['invite_hash'], $hash) && $u['invite_exp'] > time()) {
-                return (string) $id;
+                return $u['id'];
             }
         }
         return null;
     }
 
+    /** Also signs the person out everywhere: whoever knew the old password loses access. */
     public function setPassword(string $id, string $password): void
     {
         $this->change($id, function (array &$u) use ($password): void {
@@ -144,6 +145,14 @@ final class Users
             $u['invite_hash'] = $u['invite_exp'] = null;
         });
         $this->cfg->save();
+        $this->signOut($id);
+    }
+
+    /** Ends every browser session and app sign-in of a person and deletes their access tokens. */
+    private function signOut(string $id): void
+    {
+        Admin\Session::forConfig($this->cfg)->endAll($id);
+        OAuth::forConfig($this->cfg)->revokeUser($id);
     }
 
     /** @param array{name?: string, login?: string, role?: string, mailboxes?: list<string>} $fields */
@@ -159,16 +168,10 @@ final class Users
         if (isset($fields['role']) && $fields['role'] !== 'admin' && $this->isLastAdmin($id)) {
             throw new UserError('At least one admin is needed.');
         }
-        $this->change($id, function (array &$u) use ($fields): void {
-            foreach (['name', 'login', 'role'] as $k) {
-                if (isset($fields[$k])) {
-                    $u[$k] = $fields[$k];
-                }
-            }
-            if (isset($fields['mailboxes'])) {
-                $u['mailboxes'] = array_values(array_unique($fields['mailboxes']));
-            }
-        });
+        if (isset($fields['mailboxes'])) {
+            $fields['mailboxes'] = array_values(array_unique($fields['mailboxes']));
+        }
+        $this->change($id, fn (array &$u) => $u = array_replace($u, $fields));
         $this->cfg->save();
     }
 
@@ -185,6 +188,7 @@ final class Users
         $this->cfg->save();
     }
 
+    /** Removes a person and ends all their access. */
     public function remove(string $id): void
     {
         if ($this->isLastAdmin($id)) {
@@ -194,6 +198,7 @@ final class Users
         unset($users[$id]);
         $this->cfg->set('users', $users);
         $this->cfg->save();
+        $this->signOut($id);
     }
 
     /** Gives (or takes away) one mailbox to/from a set of people. */
@@ -214,10 +219,17 @@ final class Users
         $this->cfg->save();
     }
 
+    /** Removes a mailbox from the settings and from everyone's access (no mail is deleted). */
+    public function removeMailbox(string $mailbox): void
+    {
+        $this->cfg->updateAccount($mailbox, fn () => null);
+        $this->setMailboxUsers($mailbox, []);
+    }
+
     /** @return list<string> ids of the people who may use a mailbox */
     public function usersOf(string $mailbox): array
     {
-        return array_map('strval', array_keys(array_filter($this->all(), fn ($u) => in_array($mailbox, $u['mailboxes'], true))));
+        return array_column(array_filter($this->all(), fn ($u) => in_array($mailbox, $u['mailboxes'], true)), 'id');
     }
 
     /**
@@ -238,8 +250,7 @@ final class Users
 
     public function isLastAdmin(string $id): bool
     {
-        $admins = array_map('strval', array_keys(array_filter($this->all(), fn ($u) => $u['role'] === 'admin')));
-        return $admins === [$id];
+        return array_column(array_filter($this->all(), fn ($u) => $u['role'] === 'admin'), 'id') === [$id];
     }
 
     /** Turns the single admin password of older installations into an admin account with access to every mailbox. */

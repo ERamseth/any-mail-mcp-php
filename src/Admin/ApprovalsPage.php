@@ -33,7 +33,7 @@ final class ApprovalsPage
                 $ui->redirect('/admin/approvals');
             }
             if ($ui->post('action') === 'discard') {
-                $queue->remove($id);
+                $queue->take($id);
                 $ui->session->flash('ok', $item['kind'] === 'send' ? 'Discarded – the e-mail was not sent.' : 'Discarded – nothing was changed.');
                 $ui->redirect('/admin/approvals');
             }
@@ -51,6 +51,7 @@ final class ApprovalsPage
         $ui = $this->ui;
         $requester = $ui->users->get($item['user']);
         $approver = $ui->user()['name'] ?? 'someone';
+        $isSend = $item['kind'] === 'send';
         $error = null;
         $r = [];
         try {
@@ -60,7 +61,7 @@ final class ApprovalsPage
             // No guard: a person approved it. Mailbox access is still checked for the person who asked.
             $tools = Tools::create($ui->cfg, new Crypto($ui->cfg->dataDir), $ui->base, $requester);
             $acc = $tools->mail()->account($item['account']);
-            if ($item['kind'] === 'send') {
+            if ($isSend) {
                 $guard = new SendGuard($ui->cfg, $tools->mail(), ['id' => $item['user'], 'name' => null, 'app' => null], $ui->base);
                 $r = $tools->outbox()->sendApproved($acc, $item, $guard);
                 $error = Outbox::failure($r);
@@ -70,13 +71,13 @@ final class ApprovalsPage
         } catch (Throwable $e) {
             $error = $e->getMessage();
         }
-        $tool = $item['kind'] === 'send' ? 'send_message' : $item['tool'];
-        $details = $item['kind'] === 'send'
+        $tool = $isSend ? 'send_message' : $item['tool'];
+        $details = $isSend
             ? ActivityLog::describe($tool, ['to' => implode(', ', $item['recipients']), 'subject' => (string) $item['summary']['subject']], null)
             : $item['summary']['description'];
         (new ActivityLog($ui->cfg->dataDir))->add($item['app'] . ', approved by ' . $approver, $tool, $item['account'],
-            $details, $error, $item['user'], $item['user_name'] ?? null, $item['kind'] === 'send' && $error === null);
-        if ($item['kind'] === 'send' && array_key_exists('sent', $r) && $r['sent'] === null) {
+            $details, $error, $item['user'], $item['user_name'] ?? null, $isSend && $error === null);
+        if ($isSend && array_key_exists('sent', $r) && $r['sent'] === null) {
             // The server may well have delivered it: putting it back would invite sending it twice.
             $ui->session->flash('warn', 'Unclear whether the e-mail went out (' . $error . '). Do not send it again before checking '
                 . 'the Sent folder or asking the recipient. It was removed from the approvals.');
@@ -88,7 +89,7 @@ final class ApprovalsPage
             $ui->session->flash('err', 'Failed: ' . $error);
             return;
         }
-        $ui->session->flash('ok', $item['kind'] === 'send'
+        $ui->session->flash('ok', $isSend
             ? 'Sent to ' . implode(', ', $item['recipients']) . '.' . (isset($r['warning']) ? ' ' . $r['warning'] : '')
             : 'Done: ' . $item['summary']['description'] . '.');
     }

@@ -45,12 +45,12 @@ final class Outbox
 
     public function sendMessage(array $acc, array $c): array
     {
-        Account::requirePermission($acc, 'send', 'Sending');
+        Account::requirePermission($acc, 'send');
         if ($c['to'] === []) {
             throw new UserError('At least one recipient (to) is required');
         }
-        $msg = Mime::build($acc['email'], $acc['name'], $c);
-        return $this->deliver($acc, $msg, array_merge($c['to'], $c['cc'], $c['bcc']), Mime::withBcc($msg, $c['bcc']))
+        $msg = Mime::withBcc(Mime::build($acc['email'], $acc['name'], $c), $c['bcc']);
+        return $this->deliver($acc, $msg, array_merge($c['to'], $c['cc'], $c['bcc']))
             + ['attachments' => self::attachmentSummary($c['attachments'])];
     }
 
@@ -80,36 +80,28 @@ final class Outbox
     /** Sends a stored draft unchanged (except Date/Message-ID), then removes it from Drafts. */
     public function sendDraft(array $acc, ?string $folder, int $uid): array
     {
-        Account::requirePermission($acc, 'send', 'Sending');
+        Account::requirePermission($acc, 'send');
         $im = $this->mail->imap($acc);
         $drafts = $im->requireSpecial('drafts');
         // Only drafts: pointed at received mail, this would resend someone else's message.
         if ($folder !== null && strcasecmp($folder, $drafts) !== 0) {
             throw new UserError('send_draft only sends from the drafts folder (' . $drafts . ')');
         }
-        $folder = $drafts;
-        $m = $im->raw($folder, $uid);
+        $m = $im->raw($drafts, $uid);
         $raw = (string) $m;
-        // Only a real draft is removed after sending; any other message it was pointed at stays where it is.
+        // Only a message marked as a draft is removed after sending.
         $removable = Imap::hasFlag($m, '\\draft');
         [$head, $body] = array_pad(preg_split('/\r?\n\r?\n/', $raw, 2), 2, '');
         $lines = preg_split('/\r?\n(?![ \t])/', rtrim($head)) ?: [];
         // Addresses as a MIME parser reads them (like the approval page), so that text in a quoted
         // display name ("x@evil.test" <y@corp.test>) is never taken for an address.
         $parsed = \ZBateson\MailMimeParser\Message::from($head . "\r\n\r\n", false);
-        $emails = function (string $k) use ($parsed): array {
-            $h = $parsed->getHeader($k);
-            return $h instanceof \ZBateson\MailMimeParser\Header\AddressHeader ? array_map(fn ($a) => $a->getEmail(), $h->getAddresses()) : [];
-        };
-        $from = Mime::addressList($emails('from'), 'from');
+        $emails = fn (string $k) => Mime::addressList(Mime::headerAddresses($parsed->getHeader($k)), $k);
+        $from = $emails('from');
         if (count($from) !== 1 || strcasecmp($from[0], $acc['email']) !== 0) {
             throw new UserError('Draft sender (' . (implode(', ', $from) ?: 'none') . ') does not match this account');
         }
-        $rcpt = [];
-        foreach (['to', 'cc', 'bcc'] as $k) {
-            $rcpt = array_merge($rcpt, Mime::addressList($emails($k), $k));
-        }
-        $rcpt = array_values(array_unique($rcpt));
+        $rcpt = array_merge($emails('to'), $emails('cc'), $emails('bcc'));
         if ($rcpt === []) {
             throw new UserError('Draft has no recipients');
         }
@@ -131,13 +123,13 @@ final class Outbox
         }
         $body = str_replace(["\r\n", "\n"], ["\n", "\r\n"], $body);
         $message = implode("\r\n", array_merge($stored, $add)) . "\r\n\r\n" . $body;
-        $r = $this->deliver($acc, Mime::withoutBcc($message), $rcpt, $message, $removable ? ['folder' => $folder, 'uid' => $uid] : null);
+        $r = $this->deliver($acc, $message, $rcpt, $removable ? ['folder' => $drafts, 'uid' => $uid] : null);
         if ($r['sent'] === true && !$removable) {
             $r['draft_removed'] = false;
-            $r['note'] = 'The message was kept in ' . $folder . ' because it is not marked as a draft.';
+            $r['note'] = 'The message was kept in ' . $drafts . ' because it is not marked as a draft.';
         } elseif ($r['sent'] === true) {
             try {
-                $im->expunge($folder, [$uid]);
+                $im->expunge($drafts, [$uid]);
                 $r['draft_removed'] = true;
             } catch (Throwable) {
                 $r['draft_removed'] = false;
@@ -154,7 +146,7 @@ final class Outbox
     {
         $im = $this->mail->imap($acc);
         $m = $im->fetch($folder, $uid);
-        $h = Mime::parseHeaders($im->rawHeader($m));
+        $h = Imap::headers($m);
         $lang = $acc['language'];
         $subject = (string) $m->subject();
         $prefix = I18n::t($lang, $forward ? 'forward.prefix' : 'reply.prefix');
@@ -223,18 +215,18 @@ final class Outbox
 
     /**
      * Sends now, or – if a safety rule says so – puts the e-mail into the approval queue (see SendGuard).
-     * $stored is the Sent copy (includes Bcc); $draft is removed after sending.
+     * $message is the Sent copy (includes Bcc); $draft is removed after sending.
      */
-    private function deliver(array $acc, string $wire, array $recipients, string $stored, ?array $draft = null): array
+    private function deliver(array $acc, string $message, array $recipients, ?array $draft = null): array
     {
         $recipients = array_values(array_unique(array_map('strtolower', $recipients)));
         if ($this->guard !== null) {
             $check = $this->guard->check($acc, $recipients);
             if ($check['reason'] !== null) {
-                return $this->guard->holdMessage($acc, $stored, $recipients, $check['new'], $check['reason'], $draft);
+                return $this->guard->holdMessage($acc, $message, $recipients, $check['new'], $check['reason'], $draft);
             }
         }
-        $r = $this->transmit($acc, $wire, $recipients, $stored);
+        $r = $this->transmit($acc, $message, $recipients);
         if ($r['sent'] === false) {
             $this->guard?->release($acc['email']); // certainly not sent: it does not count against the hourly limit
         }
@@ -244,9 +236,9 @@ final class Outbox
     /** Sends an e-mail a person approved, exactly as it was shown to them. */
     public function sendApproved(array $acc, array $item, ?SendGuard $record = null): array
     {
-        Account::requirePermission($acc, 'send', 'Sending'); // it may have been switched off while the e-mail waited
+        Account::requirePermission($acc, 'send'); // it may have been switched off while the e-mail waited
         $message = isset($item['message_base64']) ? (string) base64_decode((string) $item['message_base64'], true) : (string) ($item['message'] ?? '');
-        $r = $this->transmit($acc, Mime::withoutBcc($message), $item['recipients'], $message);
+        $r = $this->transmit($acc, $message, $item['recipients']);
         if ($r['sent'] === true) {
             $record?->recordSent($acc['email'], $item['recipients']);
             if (is_array($item['draft'] ?? null)) {
@@ -269,10 +261,10 @@ final class Outbox
         return (string) ($r['error'] ?? 'not sent');
     }
 
-    /** SMTP delivery plus copy to Sent. */
-    private function transmit(array $acc, string $wire, array $recipients, string $stored): array
+    /** SMTP delivery plus copy to Sent. The Bcc header is only in that copy, never in what is sent. */
+    private function transmit(array $acc, string $message, array $recipients): array
     {
-        $r = Smtp::send($acc['smtp'], $acc['email'], array_values(array_unique($recipients)), $wire);
+        $r = Smtp::send($acc['smtp'], $acc['email'], $recipients, Mime::withoutBcc($message));
         $r = ['account' => $acc['email']] + $r;
         if ($r['sent'] !== true) {
             return $r;
@@ -284,7 +276,7 @@ final class Outbox
         try {
             $im = $this->mail->imap($acc);
             $sent = $im->requireSpecial('sent');
-            $im->append($sent, $stored, ['\\Seen']);
+            $im->append($sent, $message, ['\\Seen']);
             $r += ['saved_to_sent' => true, 'sent_folder' => $sent];
         } catch (Throwable $e) {
             $r += ['saved_to_sent' => false, 'warning' => 'The message was sent, but saving a copy to Sent failed. Do not resend.',
@@ -305,6 +297,7 @@ final class Outbox
             throw new UserError('Too many attachments (max ' . Mime::MAX_ATTACHMENTS . ')');
         }
         $out = [];
+        $fetched = []; // messages files are taken from, so that each is fetched only once
         foreach ($list as $i => $att) {
             $label = 'attachments[' . $i . ']';
             if (!is_array($att)) {
@@ -321,7 +314,10 @@ final class Outbox
                 $data = (string) $att['content_text'];
             } elseif (isset($att['uid'], $att['section'])) {
                 $src = isset($att['account']) ? $this->mail->account((string) $att['account']) : $acc;
-                $p = $this->mail->imap($src)->part((string) ($att['folder'] ?? 'INBOX'), (int) $att['uid'], (string) $att['section'], Mime::MAX_ATTACHMENT_BYTES);
+                $im = $this->mail->imap($src);
+                $folder = (string) ($att['folder'] ?? 'INBOX');
+                $m = $fetched[$src['email']][$folder][(int) $att['uid']] ??= $im->fetch($folder, (int) $att['uid']);
+                $p = $im->partOf($folder, $m, (string) $att['section'], Mime::MAX_ATTACHMENT_BYTES);
                 $data = $p['data'];
                 $name ??= $p['name'];
                 $mime = $p['mime'];

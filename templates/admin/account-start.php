@@ -1,6 +1,4 @@
-<?php /** @var ?string $error @var string $email @var string $name @var string $language @var list<string> $languages @var bool $first @var list<array> $hints @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view */
-$labels = ['en' => 'English', 'de' => 'Deutsch'];
-?>
+<?php /** @var ?string $error @var string $email @var string $name @var string $language @var array<string, string> $languages code => name @var bool $first @var list<array> $hints @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view */ ?>
 <?php if ($first): ?><?= $view('partials/steps', ['current' => 2]) ?><?php endif ?>
 <div class="info"><b>What you need</b>
   <ol>
@@ -16,10 +14,7 @@ $labels = ['en' => 'English', 'de' => 'Deutsch'];
 <details>
   <summary>Gmail, iCloud, Outlook, GMX …</summary>
   <p class="muted">These work too, but Claude and ChatGPT already have their own connectors for some of them. If you use one here, do this first:</p>
-  <?php foreach ($hints as $h): ?>
-  <p><b><?= $e($h['provider']) ?>:</b> <?= $e($h['hint']) ?>
-    <?php if ($h['url']): ?><a href="<?= $e($h['url']) ?>" target="_blank" rel="noopener">Open settings</a><?php endif ?></p>
-  <?php endforeach ?>
+  <?= $view('partials/provider-hints', ['hints' => $hints]) ?>
 </details>
 <?php if ($error): ?><div class="alert err"><?= $e($error) ?></div><?php endif ?>
 <form method="post" action="<?= $e($ui->url('/admin/account')) ?>">
@@ -34,7 +29,7 @@ $labels = ['en' => 'English', 'de' => 'Deutsch'];
   <input id="name" name="name" value="<?= $e($name) ?>" placeholder="Alex Smith">
   <label for="lang">Language of texts the server writes</label>
   <select id="lang" name="language">
-    <?php foreach ($languages as $l): ?><option value="<?= $e($l) ?>"<?= $l === $language ? ' selected' : '' ?>><?= $e($labels[$l] ?? $l) ?></option><?php endforeach ?>
+    <?php foreach ($languages as $l => $label): ?><option value="<?= $e($l) ?>"<?= $l === $language ? ' selected' : '' ?>><?= $e($label) ?></option><?php endforeach ?>
   </select>
   <p class="hint">Used for things like "Accepted:" in calendar replies and the quote header in replies.</p>
   <div class="row"><button>Find server settings</button><a class="button secondary" href="<?= $e($ui->url('/admin')) ?>">Cancel</a></div>

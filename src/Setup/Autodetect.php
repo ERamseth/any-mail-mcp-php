@@ -19,8 +19,6 @@ final class Autodetect
 {
     private const ISPDB = 'https://autoconfig.thunderbird.net/v1.1/';
 
-    /** @var list<string> */
-
     public function detect(string $email): ?array
     {
         $email = strtolower(trim($email));
@@ -39,10 +37,8 @@ final class Autodetect
             }
         }
         $mx = $this->mxDomain($domain);
-        if ($mx !== null && $mx !== $domain) {
-            if (($r = self::parseConfig($this->fetch(self::ISPDB . $mx), $email)) !== null) {
-                return ['source' => 'Thunderbird ISPDB (mail provider ' . $mx . ')'] + $r;
-            }
+        if ($mx !== null && $mx !== $domain && ($r = self::parseConfig($this->fetch(self::ISPDB . $mx), $email)) !== null) {
+            return ['source' => 'Thunderbird ISPDB (mail provider ' . $mx . ')'] + $r;
         }
         if (($r = $this->fromSrv($domain, $email)) !== null) {
             return ['source' => 'DNS SRV records'] + $r;
@@ -139,7 +135,7 @@ final class Autodetect
             usort($recs, fn ($a, $b) => [$a['pri'], -$a['weight']] <=> [$b['pri'], -$b['weight']]);
             foreach ($recs as $r) {
                 $t = strtolower(rtrim((string) $r['target'], '.'));
-                if ($t !== '' && $t !== '.' && self::validDomain($t)) {
+                if (self::validDomain($t)) {
                     return ['host' => $t, 'port' => (int) $r['port'], 'encryption' => $enc];
                 }
             }
@@ -186,11 +182,6 @@ final class Autodetect
 
     private function fetch(string $url): ?string
     {
-        $ctx = stream_context_create([
-            'http' => ['timeout' => 5, 'follow_location' => 1, 'max_redirects' => 3, 'ignore_errors' => true,
-                'header' => "User-Agent: any-mail-mcp-php autoconfig\r\nAccept: application/xml, text/xml\r\n"],
-            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
-        ]);
         if (function_exists('curl_init')) {
             $c = curl_init($url);
             curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3,
@@ -203,6 +194,11 @@ final class Autodetect
         if (!ini_get('allow_url_fopen')) {
             return null;
         }
+        $ctx = stream_context_create([
+            'http' => ['timeout' => 5, 'follow_location' => 1, 'max_redirects' => 3, 'ignore_errors' => true,
+                'header' => "User-Agent: any-mail-mcp-php autoconfig\r\nAccept: application/xml, text/xml\r\n"],
+            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+        ]);
         $body = @file_get_contents($url, false, $ctx, 0, 200_000);
         $headers = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
         $status = (int) (explode(' ', (string) ($headers[0] ?? ''))[1] ?? 0);

@@ -78,6 +78,23 @@ final class OAuth
         return $token;
     }
 
+    /** @return array<string, array> static API tokens by hash: one person's, or everyone's */
+    public function apiTokens(?string $user = null): array
+    {
+        return array_filter((array) $this->cfg->get('api_tokens', []),
+            fn ($t) => is_array($t) && ($user === null || Users::ownerOf($t) === $user));
+    }
+
+    /** Deletes the static API tokens with these hashes, as far as they belong to $user (null: whoever owns them). */
+    public function deleteApiTokens(array $hashes, ?string $user = null): void
+    {
+        $gone = array_intersect_key($this->apiTokens($user), array_flip($hashes));
+        if ($gone !== []) {
+            $this->cfg->set('api_tokens', array_diff_key((array) $this->cfg->get('api_tokens', []), $gone));
+            $this->cfg->save();
+        }
+    }
+
     // ---------------------------------------------------------------- token validation
 
     /**
@@ -467,12 +484,7 @@ final class OAuth
                 }
             }
         });
-        $api = (array) $this->cfg->get('api_tokens', []);
-        $keep = array_filter($api, fn ($t) => !is_array($t) || Users::ownerOf($t) !== $user);
-        if (count($keep) !== count($api)) {
-            $this->cfg->set('api_tokens', $keep);
-            $this->cfg->save();
-        }
+        $this->deleteApiTokens(array_keys($this->apiTokens($user)), $user);
     }
 
     // ---------------------------------------------------------------- helpers

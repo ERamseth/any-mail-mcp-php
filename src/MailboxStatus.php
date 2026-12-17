@@ -25,25 +25,29 @@ final class MailboxStatus
     /** Signs in over IMAP and reads the INBOX counters. */
     public function check(array $account): array
     {
+        $inbox = $error = null;
         try {
             $im = new Imap(Account::withSecrets($account, $this->crypto));
             $im->mailbox(); // connects and signs in; throws on failure (status() alone would hide that)
-            $s = $im->status('INBOX');
-            $row = ['ok' => true, 'unseen' => $s['unseen'], 'total' => $s['messages'], 'error' => null];
+            $inbox = $im->status('INBOX');
         } catch (Throwable $e) {
-            $row = ['ok' => false, 'unseen' => null, 'total' => null, 'error' => mb_substr($e->getMessage(), 0, 200)];
+            $error = $e->getMessage();
         }
-        unset($im);
-        $this->record($account['email'], $row);
-        return $row;
+        return $this->record($account['email'], $inbox, $error);
     }
 
-    private function record(string $email, array $row): void
+    /**
+     * Stores the result of a check: the INBOX counters (see Imap::status()), or why it failed.
+     * @param ?array{messages: ?int, unseen: ?int} $inbox
+     */
+    public function record(string $email, ?array $inbox, ?string $error): array
     {
-        $row += ['checked' => time()];
+        $row = ['ok' => $error === null, 'unseen' => $inbox['unseen'] ?? null, 'total' => $inbox['messages'] ?? null,
+            'error' => $error !== null ? mb_substr($error, 0, 200) : null, 'checked' => time()];
         $this->store->transaction(function (array &$d) use ($email, $row): void {
             $d['mailboxes'][$email] = $row;
             $d['mailboxes'] = array_intersect_key($d['mailboxes'], $this->cfg->accounts());
         });
+        return $row;
     }
 }
