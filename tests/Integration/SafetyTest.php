@@ -143,6 +143,44 @@ final class SafetyTest extends TestCase
         $this->assertTrue($r['pending_approval'] ?? false);
     }
 
+    public function testAFolderCannotBeTurnedIntoSent(): void
+    {
+        $ai = $this->ai();
+        $refused = function (string $tool, array $args) use (&$ai): void {
+            try {
+                $ai->call($tool, ['account' => self::A] + $args);
+                $this->fail($tool . ' must be refused');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('is a name for the sent folder', $e->getMessage());
+            }
+        };
+        $refused('create_folder', ['folder' => 'Sent Items']); // would compete with the existing Sent
+
+        // Without a Sent folder, a folder of spoofed "sent" mail renamed to Sent would unlock the recipient.
+        $mail = $this->approved()->mail();
+        $im = $mail->imap($mail->account(self::A));
+        $im->renameFolder('Sent', 'Old Sent');
+        $ai = $this->ai(); // a new connection, which has not seen the old folder list
+        try {
+            // (The name is refused before the server is asked, so the folder need not exist here;
+            // GreenMail 2.1 can crash when a later test deletes a folder that held mail.)
+            $refused('rename_folder', ['folder' => 'Foo', 'new_name' => 'Sent']);
+            $refused('rename_folder', ['folder' => 'Foo', 'new_name' => 'inbox.sent items']);
+            TestEnv::append('alice', 'INBOX', "From: x@evil.test\r\nTo: " . self::A . "\r\nSubject: Hi\r\n\r\nx\r\n");
+            $uid = $ai->call('list_messages', ['account' => self::A])['messages'][0]['uid'];
+            $r = $ai->call('move_messages', ['account' => self::A, 'uid' => $uid, 'target_folder' => 'Sent Items']);
+            $this->assertTrue($r['pending_approval'] ?? false, 'a folder named like Sent counts as Sent');
+            $this->assertSame('Sent', $ai->call('create_folder', ['account' => self::A, 'folder' => 'Sent'])['created'], 'allowed while there is none');
+        } finally {
+            // GreenMail 2.1 can crash deleting a folder any connection selected; this new Sent never was.
+            if (in_array('Sent', array_column($im->folders(), 'name'), true)) {
+                $im->deleteFolder('Sent');
+            }
+            $im->renameFolder('Old Sent', 'Sent');
+            $im->mailbox()->disconnect();
+        }
+    }
+
     public function testPublicProviderDomainIsNotTrusted(): void
     {
         $mail = $this->approved()->mail();

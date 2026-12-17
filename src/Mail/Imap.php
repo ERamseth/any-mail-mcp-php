@@ -33,6 +33,14 @@ final class Imap
     private array $folderObjects = [];
 
     /** @param array $account normalized account with decrypted imap password */
+    /** Names that mark a special folder when the server flags none, in order of preference. */
+    private const SPECIAL_NAMES = [
+        'sent' => ['Sent', 'Sent Items', 'Sent Messages', 'Gesendet', 'Gesendete Elemente', 'Gesendete Objekte', 'Envoyés', '[Gmail]/Sent Mail'],
+        'drafts' => ['Drafts', 'Entwürfe', 'Brouillons', '[Gmail]/Drafts'],
+        'trash' => ['Trash', 'Deleted Items', 'Deleted Messages', 'Papierkorb', 'Gelöschte Elemente', 'Corbeille', '[Gmail]/Trash', '[Gmail]/Bin'],
+        'junk' => ['Spam', 'Junk', 'Junk E-mail', '[Gmail]/Spam'],
+    ];
+
     public function __construct(private readonly array $account)
     {
     }
@@ -158,18 +166,12 @@ final class Imap
         if ($flagged !== []) {
             return !$unique || count($flagged) === 1 ? $flagged[0]['name'] : null;
         }
-        $candidates = [
-            'sent' => ['Sent', 'Sent Items', 'Sent Messages', 'Gesendet', 'Gesendete Elemente', 'Gesendete Objekte', 'Envoyés', '[Gmail]/Sent Mail'],
-            'drafts' => ['Drafts', 'Entwürfe', 'Brouillons', '[Gmail]/Drafts'],
-            'trash' => ['Trash', 'Deleted Items', 'Deleted Messages', 'Papierkorb', 'Gelöschte Elemente', 'Corbeille', '[Gmail]/Trash', '[Gmail]/Bin'],
-            'junk' => ['Spam', 'Junk', 'Junk E-mail', '[Gmail]/Spam'],
-        ][$kind] ?? [];
         $byLower = [];
         foreach ($folders as $f) {
             $byLower[strtolower($f['name'])][] = $f['name'];
         }
         $matches = [];
-        foreach ($candidates as $c) {
+        foreach (self::SPECIAL_NAMES[$kind] ?? [] as $c) {
             foreach ([$c, 'INBOX.' . $c, 'INBOX/' . $c] as $n) {
                 foreach ($byLower[strtolower($n)] ?? [] as $match) {
                     $matches[] = $match;
@@ -178,6 +180,25 @@ final class Imap
         }
         $matches = array_values(array_unique($matches));
         return $matches !== [] && (!$unique || count($matches) === 1) ? $matches[0] : null;
+    }
+
+    /**
+     * The special-folder kind a folder with this name would be taken for when the server
+     * flags none (see specialFolder), or null.
+     */
+    public static function specialKindOf(string $name): ?string
+    {
+        $name = strtolower($name);
+        foreach (self::SPECIAL_NAMES as $kind => $candidates) {
+            foreach ($candidates as $c) {
+                foreach ([$c, 'INBOX.' . $c, 'INBOX/' . $c] as $n) {
+                    if ($name === strtolower($n)) {
+                        return $kind;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     public function requireSpecial(string $kind): string

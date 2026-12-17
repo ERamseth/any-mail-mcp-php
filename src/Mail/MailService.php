@@ -271,6 +271,7 @@ final class MailService
     public function createFolder(array $acc, string $name): array
     {
         Account::requirePermission($acc, 'folders', 'Folder management');
+        $this->assertNoSpecialName($acc, $name, false);
         $this->imap($acc)->createFolder($name);
         return ['created' => $name];
     }
@@ -279,6 +280,7 @@ final class MailService
     {
         Account::requirePermission($acc, 'folders', 'Folder management');
         $this->assertNotSystemFolder($acc, $from);
+        $this->assertNoSpecialName($acc, $to, true);
         $this->imap($acc)->renameFolder($from, $to);
         return ['renamed' => $from, 'to' => $to];
     }
@@ -310,6 +312,24 @@ final class MailService
             if (strcasecmp($s, $name) === 0) {
                 throw new UserError('"' . $name . '" is a system folder and cannot be renamed or deleted');
             }
+        }
+    }
+
+    /**
+     * A folder named like Sent, Drafts or Trash can become that special folder (see Imap::specialFolder),
+     * and mail in Sent counts as "written to before". So a folder that already holds mail is never renamed
+     * to such a name, and a new one may only take it while the account has no folder of that kind yet
+     * (moves into it then wait for approval, see Tools::holdBulk).
+     */
+    private function assertNoSpecialName(array $acc, string $name, bool $rename): void
+    {
+        $kind = Imap::specialKindOf($name);
+        if ($kind === null || $kind === 'junk') {
+            return;
+        }
+        if ($rename || $this->imap($acc)->specialFolder($kind) !== null) {
+            throw new UserError('"' . $name . '" is a name for the ' . $kind . ' folder; '
+                . ($rename ? 'a folder cannot be renamed to it' : 'this account already has one') . '. Choose another name.');
         }
     }
 
