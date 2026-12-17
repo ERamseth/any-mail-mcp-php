@@ -1,5 +1,7 @@
 # any-mail-mcp-php
 
+[![Any Mail MCP – PHP, Plesk & cPanel MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/dave2sidefyn/any-mail-mcp-php/badges/score.svg)](https://glama.ai/mcp/servers/dave2sidefyn/any-mail-mcp-php)
+
 **Your e-mail is self-hosted – in Plesk, cPanel or on your own server – and you want to use it with AI. any-mail-mcp connects it to Claude and ChatGPT.**
 
 Pure PHP: it runs on the same web hosting as your mailboxes. No Node, no Docker, no third-party service in between.
