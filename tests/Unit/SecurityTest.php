@@ -158,4 +158,75 @@ final class SecurityTest extends TestCase
         $this->assertSame($app . '/data', Config::locateDataDir($app));
         $this->assertDirectoryDoesNotExist($this->dir . '/site/app-data');
     }
+
+    public function testGuessesAtTheSameTimeCountToo(): void
+    {
+        $code = 'require ' . var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true) . ';'
+            . '$c = AnyMailMcp\Config::load(' . var_export(dirname(__DIR__, 2), true) . ');'
+            . 'echo AnyMailMcp\OAuth::forConfig($c)->checkLogin("10.5.0.1", "admin", "wrong")[1];';
+        $procs = [];
+        for ($i = 0; $i < 12; $i++) {
+            $p = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w']], $pipes, null, ['ANY_MAIL_MCP_DATA' => $this->dir] + getenv());
+            $procs[] = [$p, $pipes[1]];
+        }
+        $answers = [];
+        foreach ($procs as [$p, $out]) {
+            $answers[] = (string) stream_get_contents($out);
+            proc_close($p);
+        }
+        $this->assertCount(5, array_filter($answers, fn ($a) => str_contains($a, 'not correct')), implode("\n", $answers));
+    }
+
+    public function testSuccessfulSignInsDoNotCountAsFailures(): void
+    {
+        $oauth = OAuth::forConfig($this->cfg);
+        for ($i = 0; $i < 7; $i++) {
+            $this->assertNotNull($oauth->checkLogin('10.6.0.1', 'ben@example.test', 'bens long password')[0]);
+        }
+    }
+
+    public function testMailboxAccessDoesNotUndoANewPassword(): void
+    {
+        $slow = Config::load(dirname(__DIR__, 2));
+        $other = new Users(Config::load(dirname(__DIR__, 2)));
+        $ben = $other->idByLogin('ben@example.test');
+        $other->setPassword($ben, 'a new long password');
+        $other->update($ben, ['role' => 'admin']);
+        (new Users($slow))->setMailboxUsers('bob@example.test', [$ben]);
+
+        $now = new Users(Config::load(dirname(__DIR__, 2)));
+        $this->assertSame($ben, $now->verify('ben@example.test', 'a new long password'));
+        $this->assertSame('admin', $now->get($ben)['role']);
+        $this->assertContains($ben, $now->usersOf('bob@example.test'));
+    }
+
+    public function testAnEmptyFolderNextToTheAppDoesNotHideTheSettings(): void
+    {
+        putenv('ANY_MAIL_MCP_DATA');
+        $app = $this->dir . '/app';
+        mkdir($app . '/data', 0700, true);
+        mkdir($app . '-data', 0700);
+        $this->assertSame($app . '-data', Config::load($app)->dataDir, 'a new installation uses it');
+        file_put_contents($app . '/data/config.php', '<?php return ["x" => 1];');
+        $this->assertSame(1, Config::load($app)->get('x'));
+        rename($app . '/data/config.php', $app . '-data/config.php');
+        $this->assertSame($app . '-data', Config::load($app)->dataDir);
+    }
+
+    public function testSetCommandRefusesWhatIsNotJson(): void
+    {
+        $set = function (string ...$args): array {
+            $p = proc_open([PHP_BINARY, dirname(__DIR__, 2) . '/bin/amm', 'set', ...$args], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
+                null, ['ANY_MAIL_MCP_DATA' => $this->dir] + getenv());
+            $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+            return [proc_close($p), $out];
+        };
+        $this->assertSame([0, "Saved.\n"], $set('public_url', '"https://mail.example.test"'));
+        foreach ([['public_url', 'https://mail.example.test'], ['public_url']] as $wrong) {
+            [$status, $out] = $set(...$wrong);
+            $this->assertSame(1, $status);
+            $this->assertStringNotContainsString('Saved.', $out);
+        }
+        $this->assertSame('https://mail.example.test', Config::load(dirname(__DIR__, 2))->get('public_url'));
+    }
 }

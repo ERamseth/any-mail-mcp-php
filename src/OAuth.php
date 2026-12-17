@@ -318,28 +318,38 @@ final class OAuth
     }
 
     /**
-     * Login check, rate-limited per IP and globally.
+     * Login check, rate-limited per IP and per login. An attempt counts as failed until the password turns out
+     * to be right, so guesses sent at the same time cannot all pass on the old count.
      * @return array{0: ?string, 1: ?string} person id, or null and a message
      */
     public function checkLogin(string $ip, string $login, string $password): array
     {
         $loginKey = 'login:' . hash('sha256', strtolower(trim($login)));
-        $blocked = $this->store->transaction(function (array &$d) use ($ip, $loginKey): bool {
+        $now = time();
+        $blocked = $this->store->transaction(function (array &$d) use ($ip, $loginKey, $now): bool {
             $this->purge($d);
-            $recent = fn (string $k) => count(array_filter($d['fails'][$k] ?? [], fn ($t) => $t > time() - self::FAIL_WINDOW));
-            return $recent($ip) >= self::MAX_FAILS || $recent($loginKey) >= self::MAX_LOGIN_FAILS;
+            $recent = fn (string $k) => count(array_filter($d['fails'][$k] ?? [], fn ($t) => $t > $now - self::FAIL_WINDOW));
+            if ($recent($ip) >= self::MAX_FAILS || $recent($loginKey) >= self::MAX_LOGIN_FAILS) {
+                return true;
+            }
+            $d['fails'][$ip][] = $d['fails'][$loginKey][] = $now;
+            return false;
         });
         if ($blocked) {
             return [null, 'Too many failed attempts. Try again in 15 minutes.'];
         }
         $id = (new Users($this->cfg))->verify($login, $password);
         if ($id !== null) {
+            $this->store->transaction(function (array &$d) use ($ip, $loginKey, $now): void {
+                foreach ([$ip, $loginKey] as $k) {
+                    $i = array_search($now, $d['fails'][$k] ?? [], true);
+                    if ($i !== false) {
+                        array_splice($d['fails'][$k], $i, 1);
+                    }
+                }
+            });
             return [$id, null];
         }
-        $this->store->transaction(function (array &$d) use ($ip, $loginKey): void {
-            $d['fails'][$ip][] = time();
-            $d['fails'][$loginKey][] = time();
-        });
         usleep(random_int(200000, 500000));
         return [null, 'E-mail or password is not correct.'];
     }
@@ -531,7 +541,7 @@ final class OAuth
         if ($client === null) {
             $this->page('Unknown app', '<p>This app is not registered here (any more). Remove the connector in your app and add it again.</p>', 400);
         }
-        if (!in_array($redirect, $client['redirect_uris'], true)) {
+        if (array_filter($client['redirect_uris'], fn ($u) => self::sameRedirect($u, $redirect)) === []) {
             $this->page('Invalid request', '<p>The redirect address does not match the registered app.</p>', 400);
         }
         $resource = (string) ($p['resource'] ?? '');
@@ -541,6 +551,17 @@ final class OAuth
             $this->page('Invalid request', '<p>The app sent an incomplete or unsupported authorization request (PKCE S256 required).</p>', 400);
         }
         return $client + ['id' => $id];
+    }
+
+    /**
+     * Whether a redirect address is the registered one. Apps on the person's own computer open a free port
+     * for each sign-in, so for http on a local address the port does not matter (RFC 8252, 7.3).
+     */
+    private static function sameRedirect(string $registered, string $given): bool
+    {
+        $local = '~^(http://(?:localhost|127\.0\.0\.1|\[::1\]))(?::\d{1,5})?(?=[/?]|$)~iD';
+        return $registered === $given || (preg_match($local, $registered) && preg_match($local, $given)
+            && preg_replace($local, '$1', $registered) === preg_replace($local, '$1', $given));
     }
 
     private function resourceMatches(string $resource): bool

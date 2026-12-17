@@ -154,8 +154,9 @@ final class ToolsTest extends TestCase
         // alice's threaded reply links to bob's sent draft (In-Reply-To), found in bob's Sent folder.
         $latest = $this->waitInbox(self::B, 'Re: Offerte');
         $t = $this->call('get_thread', ['account' => self::B, 'uid' => $latest]);
-        $this->assertSame(2, $t['count'], json_encode($t));
-        $this->assertSame(['Sent', 'INBOX'], array_column($t['messages'], 'folder'));
+        // So is the first e-mail: the corrected draft kept its place in the conversation.
+        $this->assertSame(3, $t['count'], json_encode($t));
+        $this->assertSame(['INBOX', 'Sent', 'INBOX'], array_column($t['messages'], 'folder'));
         $this->assertSame('Offerte Grüsse', $t['subject']);
     }
 
@@ -376,5 +377,55 @@ final class ToolsTest extends TestCase
             putenv('ANY_MAIL_MCP_DATA=' . self::$dataDir);
             TestEnv::rmrf($dir);
         }
+    }
+
+    public function testForwardTakesTheTextFromTheForwardedMessage(): void
+    {
+        $mail = fn (string $subject, string $text) => "From: x@example.test\r\nTo: alice@example.test\r\nSubject: $subject\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n$text\r\n"
+            . "--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=f.txt\r\n\r\nfile\r\n--b--\r\n";
+        $public = TestEnv::append('alice', 'INBOX', $mail('Public', 'PUBLIC TEXT'));
+        // The other folder must have a message with the same UID.
+        do {
+            $secret = TestEnv::append('alice', 'Trash', $mail('Private', 'SECRET TEXT'));
+        } while ($secret < $public);
+        if ($secret > $public) {
+            while (($public = TestEnv::append('alice', 'INBOX', $mail('Public', 'PUBLIC TEXT'))) < $secret);
+        }
+        $this->assertSame($secret, $public);
+        $d = $this->call('forward_message', ['account' => self::A, 'uid' => $public, 'to' => self::B, 'body' => 'FYI',
+            'attachments' => [['folder' => 'Trash', 'uid' => $secret, 'section' => '2']]]);
+        $text = $this->call('read_message', ['account' => self::A, 'folder' => 'Drafts', 'uid' => $d['uid']])['text'];
+        $this->assertStringContainsString('PUBLIC TEXT', $text);
+        $this->assertStringNotContainsString('SECRET TEXT', $text);
+    }
+
+    public function testTextAfterAPictureAndLongTextAreNotLostSilently(): void
+    {
+        $uid = TestEnv::append('alice', 'INBOX', "From: x@example.test\r\nTo: alice@example.test\r\nSubject: Split\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nbefore the picture\r\n"
+            . "--b\r\nContent-Type: image/png; name=a.png\r\nContent-Disposition: inline; filename=a.png\r\nContent-Transfer-Encoding: base64\r\n\r\neA==\r\n"
+            . "--b\r\nContent-Type: text/plain\r\n\r\nafter the picture\r\n--b--\r\n");
+        $r = $this->call('read_message', ['account' => self::A, 'uid' => $uid]);
+        $this->assertMatchesRegularExpression('/before the picture\s+after the picture/', $r['text']);
+        $this->assertArrayNotHasKey('truncated', $r);
+
+        // Style rules do not use up the limit for the text.
+        $html = '<html><head><style>' . str_repeat(".a{color:#333}\r\n", 10_000) . '</style></head><body><p>The text itself</p></body></html>';
+        $uid = TestEnv::append('alice', 'INBOX', "From: x@example.test\r\nTo: alice@example.test\r\nSubject: Styles\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n" . $html);
+        $this->assertStringContainsString('The text itself', $this->call('read_message', ['account' => self::A, 'uid' => $uid])['text']);
+
+        $uid = TestEnv::append('alice', 'INBOX', "From: x@example.test\r\nTo: alice@example.test\r\nSubject: Long\r\n\r\n" . str_repeat("0123456\r\n", 12_000));
+        $r = $this->call('read_message', ['account' => self::A, 'uid' => $uid]);
+        $this->assertTrue($r['truncated']);
+        $this->assertStringContainsString('more characters', $r['truncated_note']);
+    }
+
+    public function testHtmlOnlyMessageKeepsItsTextInThePlainVersion(): void
+    {
+        $tools = Tools::create($cfg = \AnyMailMcp\Config::load(dirname(__DIR__, 2)), new Crypto($cfg->dataDir), 'https://mail.example.test');
+        $acc = ['signature' => ['text' => 'Alice', 'html' => null, 'variants' => [], 'images' => [], 'images_mode' => 'link']] + $tools->mail()->account(self::A);
+        $c = $tools->outbox()->compose($acc, ['to' => self::B, 'subject' => 's', 'html' => '<p>The offer</p>']);
+        $this->assertSame("The offer\n\n-- \nAlice", $c['body']);
     }
 }

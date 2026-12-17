@@ -37,6 +37,9 @@ final class Outbox
         if ($c['body'] === '' && $c['html'] === null) {
             throw new UserError('body (or html) is required');
         }
+        if ($c['body'] === '') {
+            $c['body'] = Mime::htmlToText((string) $c['html']); // before a signature or quote is added to it
+        }
         if (($args['signature'] ?? true) !== false) {
             $c = $this->signature->apply($acc, $c);
         }
@@ -51,21 +54,41 @@ final class Outbox
         }
         $msg = Mime::withBcc(Mime::build($acc['email'], $acc['name'], $c), $c['bcc']);
         return $this->deliver($acc, $msg, array_merge($c['to'], $c['cc'], $c['bcc']))
-            + ['attachments' => self::attachmentSummary($c['attachments'])];
+            + ['attachments' => self::attachmentSummary($c['attachments'])] + self::note($c);
+    }
+
+    private static function note(array $c): array
+    {
+        return isset($c['note']) ? ['content_note' => $c['note']] : [];
     }
 
     public function saveDraft(array $acc, array $c, ?int $replaceUid = null): array
     {
         $im = $this->mail->imap($acc);
         $drafts = $im->requireSpecial('drafts');
+        $problem = null;
+        if ($replaceUid !== null) {
+            try {
+                $old = $im->fetch($drafts, $replaceUid, false);
+                if (Imap::hasFlag($old, '\\draft')) {
+                    $h = Imap::headers($old); // a new version of a reply must stay in its conversation
+                    $c['in_reply_to'] ??= Mime::messageIds($h['in-reply-to'] ?? '')[0] ?? null;
+                    $c['references'] ??= array_slice(Mime::messageIds($h['references'] ?? ''), -30);
+                } else {
+                    $problem = 'message ' . $replaceUid . ' in ' . $drafts . ' is not a draft';
+                }
+            } catch (Throwable $e) {
+                $problem = $e->getMessage();
+            }
+        }
         $msg = Mime::withBcc(Mime::build($acc['email'], $acc['name'], $c), $c['bcc']);
         $uid = $im->append($drafts, $msg, ['\\Draft', '\\Seen']);
         $out = ['saved_as_draft' => true, 'account' => $acc['email'], 'folder' => $drafts, 'uid' => $uid,
-            'to' => $c['to'], 'subject' => $c['subject'], 'attachments' => self::attachmentSummary($c['attachments'])];
+            'to' => $c['to'], 'subject' => $c['subject'], 'attachments' => self::attachmentSummary($c['attachments'])] + self::note($c);
         if ($replaceUid !== null) {
             try {
-                if (!$im->isDraft($drafts, $replaceUid)) {
-                    throw new UserError('message ' . $replaceUid . ' in ' . $drafts . ' is not a draft');
+                if ($problem !== null) {
+                    throw new UserError($problem);
                 }
                 $im->expunge($drafts, [$replaceUid]);
                 $out['replaced_draft_removed'] = true;
@@ -191,6 +214,9 @@ final class Outbox
         }
         if ($forward || !empty($args['quote_original'])) {
             $b = $im->body($m);
+            if ($b['skipped'] > 0) {
+                $c['note'] = MailService::skippedNote($b['skipped']);
+            }
             $text = Visible::body($b['text'], $b['html'])['text']; // forward/quote what the reader saw, not hidden parts
             $head = I18n::t($lang, 'quote.header') . "\n" . I18n::t($lang, 'quote.from') . ': ' . Imap::fmt($m->from())
                 . "\n" . I18n::t($lang, 'quote.date') . ': ' . ($h['date'] ?? '') . "\n" . I18n::t($lang, 'quote.subject') . ': ' . $subject;

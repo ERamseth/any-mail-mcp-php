@@ -69,6 +69,7 @@ final class LocalServer
             if (preg_match('~^HTTP/\S+ (\d+)~', $line, $m)) {
                 $status = (int) $m[1];
             } elseif (preg_match('~^Set-Cookie:\s*([^=;]+)=([^;]*)~i', $line, $m)) {
+                $h['set-cookie'] = trim(substr($line, 11));
                 if ($m[2] === '' || stripos($line, 'expires=Thu, 01') !== false || preg_match('/Max-Age=0\b/i', $line)) {
                     unset($this->cookies[$m[1]]);
                 } else {

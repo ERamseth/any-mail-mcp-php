@@ -57,4 +57,53 @@ final class VisibleTest extends TestCase
         $v = Visible::body("Our news\nRead more: https://example.com/a/very/long/link/with/words", '<h1>Our news</h1><p><a href="https://example.com/a">Read more</a></p>');
         $this->assertSame([], $v['warnings']);
     }
+
+    public function testTextHiddenByStyleRulesOrBodyStylesIsRemoved(): void
+    {
+        $p = '<p>Hello, see the offer below.</p>';
+        foreach ([
+            '<style>.x{display:none}</style>' . $p . '<p class="a x">%s</p>',
+            '<style>div > p#q { font-size : 0 !important }</style>' . $p . '<div><p id="q">%s</p></div>',
+            '<style>.t span{color:#FFF}</style>' . $p . '<p class="t"><span>%s</span></p>',
+            '<style>@media (min-width:1px){.x{display:none}}</style>' . $p . '<p class="x">%s</p>',
+            '<style>p:not(.ok){visibility:hidden}</style><p class="ok">Hello, see the offer below.</p><p>%s</p>',
+            '<html><head><style>.h{opacity:0}</style></head><body><div class="h">%s</div>' . $p . '</body></html>',
+            '<html><body style="font-size:0">%s<p style="font-size:14px">Hello, see the offer below.</p></body></html>',
+            $p . '<p style="display:none;display:bogus">%s</p>',
+            $p . '<div style="background:#fff;color:#ffffff">%s</div>',
+        ] as $html) {
+            $v = Visible::body('', sprintf($html, self::SECRET));
+            $this->assertStringContainsString('Hello, see the offer', $v['text'], $html);
+            $this->assertStringNotContainsString('attacker@evil', $v['text'], $html);
+            $this->assertStringContainsString('invisible text', implode(' ', $v['warnings']), $html);
+        }
+        $v = Visible::body('', sprintf('<html><body style="display:none">%s</body></html>', self::SECRET));
+        $this->assertSame('', $v['text']);
+        $this->assertNotEmpty($v['warnings']);
+    }
+
+    public function testStyleRulesThatCannotBeCheckedAreReported(): void
+    {
+        foreach (['p:nth-child(2){display:none}', '@supports (display:block){.x{display:none}}', ':is(.x,.y){display:none}'] as $css) {
+            $v = Visible::body('', '<style>' . $css . '</style><p>Hello</p><p class="x">' . self::SECRET . '</p>');
+            $this->assertStringContainsString('could not be checked', implode(' ', $v['warnings']), $css);
+        }
+    }
+
+    public function testTextThatIsMadeVisibleAgainStays(): void
+    {
+        foreach ([
+            '<td style="font-size:0px"><div style="font-size:13px">%s</div></td>', // how MJML builds newsletters
+            '<div style="visibility:hidden"><p style="visibility:visible">%s</p></div>',
+            '<style>@media only screen and (max-width:600px){.x{display:none!important}}</style><p class="x">%s</p>',
+            '<style>.x{display:none}</style><p class="x" style="display:block">%s</p>',
+            '<style>.b{background:#123456}.b a{color:#fff}</style><div class="b"><a href="https://x.test">%s</a></div>',
+            '<style>a:hover{display:none}</style><a href="https://x.test">%s</a>',
+        ] as $html) {
+            $html = str_starts_with($html, '<td') ? '<table><tr>' . $html . '</tr></table>' : $html;
+            $v = Visible::body('', sprintf($html, 'Our spring offers are here'));
+            $this->assertSame('Our spring offers are here', $v['text'], $html);
+            $this->assertSame([], $v['warnings'], $html);
+        }
+    }
 }

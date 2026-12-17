@@ -142,4 +142,20 @@ final class HttpFlowTest extends TestCase
         $this->assertNotSame(200, $st);
         $this->assertStringNotContainsString('admin_password_hash', $body);
     }
+
+    public function testLocalAppMayUseAnotherPortForEachSignIn(): void
+    {
+        [, , $body] = $this->http('POST', '/oauth/register', json_encode(['client_name' => 'CLI', 'redirect_uris' => ['http://127.0.0.1:5000/callback', 'https://claude.ai/cb']]),
+            ['Content-Type: application/json']);
+        $id = json_decode($body, true)['client_id'];
+        $open = fn (string $redirect) => $this->http('GET', '/oauth/authorize?' . http_build_query(['response_type' => 'code', 'client_id' => $id,
+            'redirect_uri' => $redirect, 'code_challenge' => str_repeat('a', 43), 'code_challenge_method' => 'S256']))[0];
+        foreach (['http://127.0.0.1:5000/callback', 'http://127.0.0.1:61234/callback', 'http://127.0.0.1/callback', 'https://claude.ai/cb'] as $ok) {
+            $this->assertSame(200, $open($ok), $ok);
+        }
+        foreach (['http://127.0.0.1:61234/other', 'http://localhost:5000/callback', 'https://127.0.0.1:5000/callback', 'http://127.0.0.1:5000@evil.test/callback',
+            'https://claude.ai:444/cb'] as $bad) {
+            $this->assertSame(400, $open($bad), $bad);
+        }
+    }
 }

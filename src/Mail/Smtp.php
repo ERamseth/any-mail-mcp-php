@@ -33,6 +33,11 @@ final class SmtpRejected extends RuntimeException
  */
 final class Smtp
 {
+    /** Seconds to wait for an answer. */
+    private static int $timeout = 20;
+    /** The same after the message itself: the server may scan it first, and giving up leaves open whether it was sent (RFC 5321, 4.5.3.2.6). */
+    private static int $dataTimeout = 600;
+
     /** @var resource|null */
     private $s = null;
 
@@ -71,7 +76,9 @@ final class Smtp
             $stage = 'data_write';
             $c->write(rtrim(preg_replace('/(?m)^\./', '..', $message) ?? $message, "\r\n") . "\r\n.\r\n");
             $stage = 'data_response';
+            stream_set_timeout($c->s, self::$dataTimeout);
             $c->expect([250]);
+            stream_set_timeout($c->s, self::$timeout);
             try {
                 $c->cmd('QUIT', [221]);
             } catch (Throwable) {
@@ -145,7 +152,7 @@ final class Smtp
         if ($s === false) {
             throw new RuntimeException('Cannot connect to ' . $host . ':' . $port . ' (' . trim((string) $errstr) . '); check host, port, firewall and certificate');
         }
-        stream_set_timeout($s, 20);
+        stream_set_timeout($s, self::$timeout);
         $this->s = $s;
     }
 

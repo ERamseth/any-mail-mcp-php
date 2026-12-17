@@ -154,7 +154,17 @@ switch ($cmd) {
         break;
 
     case 'set':
-        $cfg->set($argv[2] ?? '', json_decode($argv[3] ?? 'null', true));
+        if (!isset($argv[2], $argv[3]) || $argv[2] === '') {
+            fwrite(STDERR, "Usage: php bin/amm set <key> <json>\n");
+            exit(1);
+        }
+        try {
+            $value = json_decode($argv[3], true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            fwrite(STDERR, "Not saved: the value is not valid JSON. Text needs double quotes inside single quotes, e.g. '\"" . $argv[3] . "\"'\n");
+            exit(1);
+        }
+        $cfg->set($argv[2], $value);
         $cfg->save();
         echo "Saved.\n";
         break;

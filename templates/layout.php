@@ -49,6 +49,7 @@ nav.top .count-badge{background:#c77700;color:#fff;border-radius:999px;font-size
 .small-alert{font-size:13.5px;padding:7px 10px;margin:6px 0}
 table.mailhead th{font-size:13px;color:var(--muted);font-weight:500;width:70px;text-align:left;padding:4px 6px;vertical-align:top}table.mailhead td{font-size:14px;padding:4px 6px}
 .addr{display:inline-block;margin:0 4px 2px 0}.addr.new{background:color-mix(in srgb,#c77700 14%,transparent);border-radius:6px;padding:0 6px}.addr.new i{font-style:normal;font-size:11px;font-weight:700;color:#c77700;text-transform:uppercase}
+.held-messages{max-height:360px;overflow:auto;background:var(--bg);border-radius:8px;padding:6px;margin:8px 0}
 pre.mail-preview{white-space:pre-wrap;word-break:break-word;font:13.5px/1.5 -apple-system,system-ui,sans-serif;background:var(--bg);border-radius:8px;padding:12px;max-height:360px;overflow:auto;margin:8px 0}
 @media(max-width:640px){nav.top .tabs a{padding:7px 9px}nav.top .tabs a svg{display:none}}
 .alert{padding:9px 12px;border-radius:7px;margin:10px 0;border:1px solid}

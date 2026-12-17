@@ -27,6 +27,12 @@ $kb = fn (int $b) => $b >= 1048576 ? round($b / 1048576, 1) . ' MB' : max(1, (in
     </table>
     <?php foreach ($s['warnings'] ?? [] as $w): ?><div class="alert err small-alert">⚠ <?= $e($w) ?></div><?php endforeach ?>
     <pre class="mail-preview"><?= $e($s['text']) ?></pre>
+  <?php elseif (($s['messages'] ?? []) !== []): ?>
+    <div class="held-messages"><table class="mailhead">
+      <?php foreach ($s['messages'] as $m): ?>
+      <tr><td><?= $e($m['from']) ?></td><td><?= $e($m['subject'] !== '' ? $m['subject'] : '(no subject)') ?></td><td class="muted"><?= $e(($t = strtotime($m['date'])) ? date('Y-m-d H:i', $t) : '') ?></td></tr>
+      <?php endforeach ?>
+    </table></div>
   <?php endif ?>
   <form method="post" class="row">
     <?= $ui->csrf() ?><input type="hidden" name="id" value="<?= $e($it['id']) ?>">

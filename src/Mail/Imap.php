@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AnyMailMcp\Mail;
 
 use AnyMailMcp\UserError;
+use DirectoryTree\ImapEngine\BodyStructureCollection;
 use DirectoryTree\ImapEngine\BodyStructurePart;
 use DirectoryTree\ImapEngine\Connection\ImapQueryBuilder;
 use DirectoryTree\ImapEngine\Connection\Streams\ImapStream;
@@ -26,6 +27,9 @@ final class Imap
         'ISO-8859-1' => 'Windows-1252', 'KS_C_5601-1987' => 'CP949', 'KS_C_5601-1989' => 'CP949', 'EUC-KR' => 'CP949',
         'ISO-8859-8-I' => 'ISO-8859-8', 'GB2312' => 'GB18030', 'GBK' => 'GB18030', 'WINDOWS-874' => 'CP874',
     ];
+
+    /** Larger text parts are not read, and not more than this in total per message. */
+    private const MAX_TEXT_BYTES = 4_000_000;
 
     private ?Mailbox $mailbox = null;
     private ?array $folderCache = null;
@@ -348,37 +352,64 @@ final class Imap
 
     /**
      * Text, HTML, calendar part and attachment list, fetched part by part (never the whole message).
-     * @return array{text: string, html: string, calendar: string, attachments: list<array>}
+     * "skipped": size of text parts that were too large to read.
+     * @return array{text: string, html: string, calendar: string, attachments: list<array>, skipped: int}
      */
     public function body(MessageInterface $m): array
     {
-        $out = ['text' => '', 'html' => '', 'calendar' => '', 'attachments' => []];
+        $out = ['text' => '', 'html' => '', 'calendar' => '', 'attachments' => [], 'skipped' => 0];
         $structure = $m->bodyStructure();
         if ($structure === null) {
             return $out;
         }
-        foreach ($structure->flatten() as $p) {
-            $name = $p->filename() !== null ? Mime::decodeHeader($p->filename()) : '';
-            $type = strtolower($p->contentType());
-            $isBody = $name === '' && in_array($type, ['text/plain', 'text/html', 'text/calendar'], true);
-            if ($isBody) {
-                $key = ['text/plain' => 'text', 'text/html' => 'html', 'text/calendar' => 'calendar'][$type];
-                if ($out[$key] === '' && (int) $p->size() < 2_000_000) {
-                    $out[$key] = mb_substr($this->decodePart($m, $p, true), 0, 100000);
-                }
-                continue;
+        $m->folder()->select(); // parts are fetched by UID from the selected folder, which may have changed since
+        $budget = self::MAX_TEXT_BYTES;
+        $body = $this->textOf($m, $structure, $out, $budget);
+        return ['text' => (string) $body['text'], 'html' => (string) $body['html']] + $out;
+    }
+
+    /**
+     * The text of a part and everything in it, see BodyText; adds attachments, calendar and skipped sizes to $out.
+     * @return array{text: ?string, html: ?string}
+     */
+    private function textOf(MessageInterface $m, BodyStructureCollection|BodyStructurePart $p, array &$out, int &$budget): array
+    {
+        $none = ['text' => null, 'html' => null];
+        if ($p instanceof BodyStructureCollection) {
+            $parts = [];
+            foreach ($p->parts() as $child) {
+                $parts[] = $this->textOf($m, $child, $out, $budget);
             }
-            if ($name !== '' || $p->isAttachment()) {
-                $out['attachments'][] = [
-                    'name' => $name !== '' ? Visible::cleanText($name)[0] : 'part-' . $p->partNumber(),
-                    'section' => $p->partNumber(),
-                    'mime_type' => $type,
-                    'size_bytes' => self::decodedSize($p),
-                    'inline' => $p->isInline(),
-                ];
-            }
+            return BodyText::join($p->subtype(), $parts);
         }
-        return $out;
+        $name = $p->filename() !== null ? Mime::decodeHeader($p->filename()) : '';
+        $type = strtolower($p->contentType());
+        if ($name === '' && in_array($type, ['text/plain', 'text/html', 'text/calendar'], true)) {
+            if ($type === 'text/calendar' && $out['calendar'] !== '') {
+                return $none;
+            }
+            if ((int) $p->size() > $budget) {
+                $out['skipped'] += self::decodedSize($p);
+                return $none;
+            }
+            $budget -= (int) $p->size();
+            $text = $this->decodePart($m, $p, true);
+            if ($type === 'text/calendar') {
+                $out['calendar'] = $text;
+                return $none;
+            }
+            return [$type === 'text/html' ? 'html' : 'text' => $text] + $none;
+        }
+        if ($name !== '' || $p->isAttachment()) {
+            $out['attachments'][] = [
+                'name' => $name !== '' ? Visible::cleanText($name)[0] : 'part-' . $p->partNumber(),
+                'section' => $p->partNumber(),
+                'mime_type' => $type,
+                'size_bytes' => self::decodedSize($p),
+                'inline' => $p->isInline(),
+            ];
+        }
+        return $none;
     }
 
     /** @return array{name: string, mime: string, data: string} */
@@ -408,12 +439,6 @@ final class Imap
         }
         $name = $p->filename() !== null ? Visible::cleanText(Mime::decodeHeader($p->filename()))[0] : 'part-' . $section;
         return ['name' => $name, 'mime' => strtolower($p->contentType()), 'data' => $this->decodePart($m, $p, false)];
-    }
-
-    /** Whether the message carries the \Draft flag (set by mail programs on drafts, never by our tools on other mail). */
-    public function isDraft(string $folder, int $uid): bool
-    {
-        return self::hasFlag($this->fetch($folder, $uid, false), '\\draft');
     }
 
     /** Whether the message carries the flag (lower case, e.g. '\\draft'); flags compare case-insensitively. */
@@ -493,8 +518,9 @@ final class Imap
     /** Stores a message; returns the new UID when the server reports it (UIDPLUS). */
     public function append(string $folder, string $message, array $flags = []): ?int
     {
-        $uid = $this->query($folder)->append($message, $flags);
-        return $uid > 0 ? $uid : null;
+        // Not with the library's append(): it expects a UID in every answer and fails without, after the message was stored.
+        $answer = (string) $this->mailbox()->connection()->append($this->folder($folder)->path(), $message, $flags);
+        return preg_match('/\[APPENDUID \d+ (\d+)\]/i', $answer, $m) ? (int) $m[1] : null;
     }
 
     public function capabilities(): array
@@ -564,8 +590,6 @@ final class Imap
         if ($addr === null) {
             return '';
         }
-        $name = trim((string) $addr->name());
-        $email = (string) $addr->email();
-        return $name !== '' && strcasecmp($name, $email) !== 0 ? $name . ' <' . $email . '>' : $email;
+        return Mime::display((string) $addr->name(), (string) $addr->email());
     }
 }

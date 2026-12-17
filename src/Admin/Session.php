@@ -43,7 +43,8 @@ final class Session
         if (!is_string($id) || !preg_match('/^[a-f0-9]{64}$/', $id)) {
             return false;
         }
-        $rec = $this->store->transaction(function (array &$d) use ($id): ?array {
+        $extended = false;
+        $rec = $this->store->transaction(function (array &$d) use ($id, &$extended): ?array {
             foreach ($d['sessions'] ?? [] as $k => $s) {
                 if ($s['exp'] < time() || ($s['started'] ?? time()) < time() - self::MAX_AGE) {
                     unset($d['sessions'][$k]);
@@ -56,6 +57,7 @@ final class Session
             // Extended at most once a minute, so that not every page view rewrites the store.
             if ($d['sessions'][$key]['exp'] < time() + self::TTL - 60) {
                 $d['sessions'][$key]['exp'] = min(time() + self::TTL, ($d['sessions'][$key]['started'] ?? time()) + self::MAX_AGE);
+                $extended = true;
             }
             return $d['sessions'][$key];
         });
@@ -64,6 +66,9 @@ final class Session
         }
         $this->id = $id;
         $this->record = $rec;
+        if ($extended) {
+            $this->cookie($id, $rec['exp']); // the browser must keep it as long as the store does
+        }
         return true;
     }
 

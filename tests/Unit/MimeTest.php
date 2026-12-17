@@ -129,4 +129,34 @@ final class MimeTest extends TestCase
         $this->assertSame(['dan@corp.test', 'bob@corp.test'], Mime::headerAddresses($m->getHeader('to')));
         $this->assertSame([], Mime::headerAddresses($m->getHeader('cc')));
     }
+
+    public function testNamesWithCommasStayOneRecipient(): void
+    {
+        $this->assertSame(['john@x.com', 'b@y.ch'], Mime::addressList('"Doe, John" <john@x.com>; b@y.ch', 'to'));
+        foreach (['attacker@evil.com, Boss', 'Doe, John', 'a "quoted" <x@y.z> name', 'back\\slash, x'] as $name) {
+            $shown = Mime::display($name, 'boss@corp.com'); // as the AI reads it, and passes it on
+            $this->assertSame(['boss@corp.com'], Mime::addressList($shown, 'to'), $shown);
+        }
+        $this->assertSame('Alice <alice@x.ch>', Mime::display('Alice', 'alice@x.ch'));
+        $this->expectException(UserError::class);
+        $this->expectExceptionMessage('double quotes');
+        Mime::addressList('Doe, John <john@x.com>', 'to');
+    }
+
+    public function testTableCellsAreKeptApart(): void
+    {
+        $this->assertSame("Total\t25.00", Mime::htmlToText('<table><tr><td>Total</td><td>25.00</td></tr></table>'));
+    }
+
+    public function testInvitationTimeZoneAndQuotedParameters(): void
+    {
+        $i = Invite::parse("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART;TZID=\"(UTC+01:00) Bern\":20261215T090000\r\n"
+            . "DTEND:20261215T090000Z\r\nORGANIZER;SENT-BY=\"mailto:office@x.ch\";CN=Boss:mailto:boss@x.ch\r\n"
+            . "ATTENDEE;CN=\"Doe; PARTSTAT=DECLINED\";PARTSTAT=ACCEPTED:mailto:doe@x.ch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        $p = Invite::public($i);
+        $this->assertSame(['20261215T090000', '(UTC+01:00) Bern'], [$p['start'], $p['start_timezone']]);
+        $this->assertSame(['20261215T090000Z', 'UTC'], [$p['end'], $p['end_timezone']]);
+        $this->assertSame('boss@x.ch', $p['organizer']);
+        $this->assertSame([['email' => 'doe@x.ch', 'name' => 'Doe; PARTSTAT=DECLINED', 'status' => 'ACCEPTED']], $p['attendees']);
+    }
 }

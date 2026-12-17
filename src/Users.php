@@ -98,29 +98,33 @@ final class Users
         }
         // Never all digits: PHP would turn such an array key into an int.
         $id = 'u' . bin2hex(random_bytes(6));
-        $users = (array) $this->cfg->get('users', []);
-        $users[$id] = ['name' => trim($name) ?: $login, 'login' => $login, 'role' => in_array($role, self::ROLES, true) ? $role : 'user',
+        $user = ['name' => trim($name) ?: $login, 'login' => $login, 'role' => in_array($role, self::ROLES, true) ? $role : 'user',
             'password_hash' => $password !== null ? password_hash($password, PASSWORD_DEFAULT) : null,
             'mailboxes' => array_values(array_unique($mailboxes)), 'signatures' => [], 'created' => time()];
-        $this->cfg->set('users', $users);
-        $token = $password === null ? $this->setInvite($id) : null;
-        $this->cfg->save();
+        $token = null;
+        if ($password === null) {
+            [$token, $invite] = self::invite();
+            $user = $invite + $user;
+        }
+        $this->cfg->update(function (array &$d) use ($id, $user): void {
+            $d['users'][$id] = $user;
+        });
         return [$id, $token];
     }
 
     /** New one-time link to set a (new) password; the old password keeps working until it is used. */
     public function newInvite(string $id): string
     {
-        $token = $this->setInvite($id);
-        $this->cfg->save();
+        [$token, $invite] = self::invite();
+        $this->change($id, fn (array &$u) => $u = array_replace($u, $invite));
         return $token;
     }
 
-    private function setInvite(string $id): string
+    /** @return array{0: string, 1: array{invite_hash: string, invite_exp: int}} a new invitation token and the fields to store for it */
+    private static function invite(): array
     {
         $token = bin2hex(random_bytes(24));
-        $this->change($id, fn (array &$u) => [$u['invite_hash'], $u['invite_exp']] = [hash('sha256', $token), time() + self::INVITE_TTL]);
-        return $token;
+        return [$token, ['invite_hash' => hash('sha256', $token), 'invite_exp' => time() + self::INVITE_TTL]];
     }
 
     public function idByInvite(string $token): ?string
@@ -144,7 +148,6 @@ final class Users
             $u['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
             $u['invite_hash'] = $u['invite_exp'] = null;
         });
-        $this->cfg->save();
         $this->signOut($id);
     }
 
@@ -172,7 +175,6 @@ final class Users
             $fields['mailboxes'] = array_values(array_unique($fields['mailboxes']));
         }
         $this->change($id, fn (array &$u) => $u = array_replace($u, $fields));
-        $this->cfg->save();
     }
 
     /** Personal signature of a person for one mailbox; null text and html removes it. */
@@ -185,7 +187,6 @@ final class Users
                 $u['signatures'][$mailbox] = ['text' => $text, 'html' => $html];
             }
         });
-        $this->cfg->save();
     }
 
     /** Removes a person and ends all their access. */
@@ -194,29 +195,26 @@ final class Users
         if ($this->isLastAdmin($id)) {
             throw new UserError('At least one admin is needed.');
         }
-        $users = (array) $this->cfg->get('users', []);
-        unset($users[$id]);
-        $this->cfg->set('users', $users);
-        $this->cfg->save();
+        $this->cfg->update(function (array &$d) use ($id): void {
+            unset($d['users'][$id]);
+        });
         $this->signOut($id);
     }
 
     /** Gives (or takes away) one mailbox to/from a set of people. */
     public function setMailboxUsers(string $mailbox, array $ids): void
     {
-        $users = (array) $this->cfg->get('users', []);
-        foreach ($users as $id => &$u) {
-            $list = array_values(array_diff((array) ($u['mailboxes'] ?? []), [$mailbox]));
-            if (in_array((string) $id, $ids, true)) {
-                $list[] = $mailbox;
-            } else {
-                unset($u['signatures'][$mailbox]);
+        $this->cfg->update(function (array &$d) use ($mailbox, $ids): void {
+            foreach ($d['users'] ?? [] as $id => $u) {
+                $list = (array) ($u['mailboxes'] ?? []);
+                if (!in_array((string) $id, $ids, true)) {
+                    $d['users'][$id]['mailboxes'] = array_values(array_diff($list, [$mailbox]));
+                    unset($d['users'][$id]['signatures'][$mailbox]);
+                } elseif (!in_array($mailbox, $list, true)) {
+                    $d['users'][$id]['mailboxes'] = [...$list, $mailbox];
+                }
             }
-            $u['mailboxes'] = $list;
-        }
-        unset($u);
-        $this->cfg->set('users', $users);
-        $this->cfg->save();
+        });
     }
 
     /** Removes a mailbox from the settings and from everyone's access (no mail is deleted). */
@@ -268,17 +266,17 @@ final class Users
         $this->cfg->save();
     }
 
-    /** @param callable(array &$user): mixed $fn */
+    /** Changes and saves one person as stored now (see Config::update). @param callable(array &$user): mixed $fn */
     private function change(string $id, callable $fn): void
     {
-        $users = (array) $this->cfg->get('users', []);
-        if (!isset($users[$id])) {
-            throw new UserError('Unknown person.');
-        }
-        $u = self::normalize($users[$id]);
-        $fn($u);
-        $users[$id] = $u;
-        $this->cfg->set('users', $users);
+        $this->cfg->update(function (array &$d) use ($id, $fn): void {
+            if (!isset($d['users'][$id])) {
+                throw new UserError('Unknown person.');
+            }
+            $u = self::normalize($d['users'][$id]);
+            $fn($u);
+            $d['users'][$id] = $u;
+        });
     }
 
     private static function normalize(array $u): array
