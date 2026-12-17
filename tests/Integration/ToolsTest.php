@@ -6,6 +6,7 @@ namespace AnyMailMcp\Tests\Integration;
 use AnyMailMcp\Crypto;
 use AnyMailMcp\Tools;
 use AnyMailMcp\UserError;
+use DirectoryTree\ImapEngine\Mailbox;
 use PHPUnit\Framework\Attributes\Depends;
 use PHPUnit\Framework\TestCase;
 
@@ -145,7 +146,9 @@ final class ToolsTest extends TestCase
         $uid = $this->waitInbox(self::A, 'Re: Offerte');
         $this->assertStringContainsString('korrigiert', $this->call('read_message', ['account' => self::A, 'uid' => $uid])['text']);
 
-        // A real threaded reply (In-Reply-To) sent directly.
+        // A real threaded reply (In-Reply-To) sent directly, at least a second later so the thread order
+        // below comes from the dates (testThreadOrderWithinOneSecond covers equal dates).
+        sleep(1);
         $r = $this->call('reply_message', ['account' => self::A, 'uid' => $uid, 'body' => 'Super!', 'send' => true]);
         $this->assertTrue($r['sent']);
         // alice's threaded reply links to bob's sent draft (In-Reply-To), found in bob's Sent folder.
@@ -243,6 +246,23 @@ final class ToolsTest extends TestCase
         $this->assertSame('image/jpeg', $r['image_mime']);
         $this->assertSame(1568, $r['width']);
         $this->assertSame(3000, $r['original_width']);
+    }
+
+    public function testThreadOrderWithinOneSecond(): void
+    {
+        // Same Date to the second, and the reply sits in INBOX, which get_thread searches before Sent.
+        $mb = new Mailbox(['host' => TestEnv::HOST, 'port' => 3993, 'encryption' => 'ssl', 'validate_cert' => false,
+            'username' => self::B, 'password' => 'secret']);
+        $date = 'Thu, 17 Dec 2026 10:00:00 +0000';
+        $mb->folders()->find('Sent')->messages()->append("From: " . self::B . "\r\nTo: carol@other.test\r\n"
+            . "Subject: Gleiche Sekunde\r\nMessage-ID: <tie-orig@example.test>\r\nDate: $date\r\n\r\nFrage\r\n");
+        $uid = $mb->folders()->find('INBOX')->messages()->append("From: carol@other.test\r\nTo: " . self::B . "\r\n"
+            . "Subject: Re: Gleiche Sekunde\r\nMessage-ID: <tie-reply@example.test>\r\nIn-Reply-To: <tie-orig@example.test>\r\n"
+            . "References: <tie-orig@example.test>\r\nDate: $date\r\n\r\nAntwort\r\n");
+        $mb->disconnect();
+
+        $t = $this->call('get_thread', ['account' => self::B, 'uid' => $uid]);
+        $this->assertSame(['<tie-orig@example.test>', '<tie-reply@example.test>'], array_column($t['messages'], 'message_id'));
     }
 
     public function testPermissionsAndValidation(): void

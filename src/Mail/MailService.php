@@ -156,6 +156,7 @@ final class MailService
         $core = trim(preg_replace('/^(\s*(re|aw|wg|fw|fwd|antw|sv|vs|tr)(\[\d+\])?\s*:\s*)+/i', '', (string) $m->subject()) ?? '');
         $folders = array_values(array_unique(array_filter([$folder, 'INBOX', $im->specialFolder('sent')])));
         $found = [];
+        $depth = []; // message id => how many earlier messages it refers to
         $marker = bin2hex(random_bytes(4));
         foreach ($folders as $f) {
             try {
@@ -186,13 +187,16 @@ final class MailService
                         $s['attachments'] = $b['attachments'];
                     }
                     $found[$mid] = $s;
+                    $depth[$mid] = count(array_diff($cids, [$mid]));
                 }
             } catch (UserError) {
                 continue;
             }
         }
+        // By date; within the same second, a reply (more references) comes after what it answers.
+        uasort($found, fn ($x, $y) => [strtotime($x['date']) ?: 0, $depth[$x['message_id']]]
+            <=> [strtotime($y['date']) ?: 0, $depth[$y['message_id']]]);
         $list = array_values($found);
-        usort($list, fn ($x, $y) => (strtotime($x['date']) ?: 0) <=> (strtotime($y['date']) ?: 0));
         $out = ['account' => $acc['email'], 'subject' => $core, 'count' => count($list)];
         return $out + ($includeBodies ? ['content_notice' => self::notice($marker)] : []) + ['messages' => $list];
     }
