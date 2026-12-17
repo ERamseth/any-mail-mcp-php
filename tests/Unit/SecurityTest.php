@@ -110,7 +110,7 @@ final class SecurityTest extends TestCase
         $admins = OAuth::createApiToken($this->cfg, 'ci', 'admin');
         $oauth = OAuth::forConfig($this->cfg);
         $this->assertNotNull($oauth->authenticate($bens));
-        $oauth->revokeUser($ben); // what every password change and reset does (Ui::signOutEverywhere, bin/amm set-password)
+        (new Users($this->cfg))->setPassword($ben, 'a new long password');
         $fresh = OAuth::forConfig(Config::load(dirname(__DIR__, 2)));
         $this->assertNull($fresh->authenticate($bens));
         $this->assertNotNull($fresh->authenticate($admins), 'other people keep theirs');

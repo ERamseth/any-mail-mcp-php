@@ -6,7 +6,8 @@ namespace AnyMailMcp;
 /** Texts the server itself writes into e-mails. Tool descriptions stay English (model-facing). */
 final class I18n
 {
-    public const LANGUAGES = ['en', 'de'];
+    /** code => name */
+    public const LANGUAGES = ['en' => 'English', 'de' => 'Deutsch'];
 
     private const TEXT = [
         'en' => [

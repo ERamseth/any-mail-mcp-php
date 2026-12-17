@@ -20,6 +20,9 @@ final class Account
 {
     public const PERMISSIONS = ['send', 'move', 'delete', 'folders'];
 
+    /** What each permission allows, for error messages. */
+    private const ACTIONS = ['send' => 'Sending', 'move' => 'Moving messages', 'delete' => 'Deleting messages', 'folders' => 'Folder management'];
+
     public static function normalize(array $a): array
     {
         $email = strtolower(trim((string) ($a['email'] ?? '')));
@@ -37,7 +40,7 @@ final class Account
         return [
             'email' => $email,
             'name' => (string) ($a['name'] ?? ''),
-            'language' => in_array($a['language'] ?? 'en', I18n::LANGUAGES, true) ? $a['language'] : 'en',
+            'language' => in_array($a['language'] ?? null, array_keys(I18n::LANGUAGES), true) ? $a['language'] : 'en',
             'imap' => $server((array) ($a['imap'] ?? []), 993, 'ssl'),
             'smtp' => $server((array) ($a['smtp'] ?? []), 587, 'starttls'),
             'folders' => [
@@ -80,12 +83,12 @@ final class Account
         return $a;
     }
 
-    public static function requirePermission(array $a, string $permission, string $what): void
+    public static function requirePermission(array $a, string $permission): void
     {
         if (empty($a['permissions'][$permission])) {
             throw new UserError(sprintf(
                 '%s is not allowed for %s. The administrator can enable the "%s" permission for this account.',
-                $what, $a['email'], $permission,
+                self::ACTIONS[$permission], $a['email'], $permission,
             ));
         }
     }

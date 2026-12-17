@@ -45,6 +45,7 @@ final class SendGuard
 
     /**
      * Why an e-mail needs approval, or null if it may go out now.
+     * @param list<string> $recipients lower case, without duplicates
      * @return array{reason: ?string, new: list<string>}
      */
     public function check(array $acc, array $recipients): array
@@ -54,28 +55,26 @@ final class SendGuard
         $known = $this->known->read()['known'][$email] ?? [];
         $new = [];
         if ($s['approval'] !== 'never') {
-            $inSent = []; // address => found in the Sent folder
+            $found = []; // address => now, for those found in the Sent folder
             foreach ($recipients as $r) {
-                $address = strtolower(trim($r));
-                if (isset($known[$address]) || $this->isTrusted($acc, $address)) {
+                if (isset($known[$r]) || $this->isTrusted($acc, $r)) {
                     continue;
                 }
-                $inSent[$address] ??= $this->sentBefore($acc, $address);
-                if (!$inSent[$address]) {
+                if ($this->sentBefore($acc, $r)) {
+                    $found[$r] = time();
+                } else {
                     $new[] = $r;
                 }
             }
-            if ($found = array_keys(array_filter($inSent))) {
+            if ($found !== []) {
                 $this->known->transaction(function (array &$d) use ($email, $found): void {
-                    foreach ($found as $address) {
-                        $d['known'][$email][$address] = time();
-                    }
+                    $d['known'][$email] = $found + ($d['known'][$email] ?? []);
                 });
             }
         }
         $reason = match (true) {
             $s['approval'] === 'always' => 'Every e-mail from this mailbox needs approval.',
-            $new !== [] && $s['approval'] === 'new' => 'First e-mail to ' . implode(', ', $new) . '.',
+            $new !== [] => 'First e-mail to ' . implode(', ', $new) . '.',
             !$this->reserveSlot($email, $s['max_per_hour']) => 'More than ' . $s['max_per_hour'] . ' e-mails in the last hour from this mailbox.',
             default => null,
         };
@@ -216,9 +215,8 @@ final class SendGuard
                         || strcasecmp((string) $m->from()?->email(), $acc['email']) !== 0) {
                         continue;
                     }
-                    $h = Mime::parseHeaders($im->rawHeader($m));
-                    $list = Mime::decodeHeader(($h['to'] ?? '') . ',' . ($h['cc'] ?? ''));
-                    if (preg_match('/(^|[\s<,;"])' . preg_quote($address, '/') . '($|[\s>,;"])/i', $list)) {
+                    $sentTo = array_merge(Mime::headerAddresses($m->header('to')), Mime::headerAddresses($m->header('cc')));
+                    if (in_array($address, array_map('strtolower', $sentTo), true)) {
                         return true;
                     }
                 }
@@ -236,9 +234,7 @@ final class SendGuard
         try {
             $m = \ZBateson\MailMimeParser\Message::from($raw, false);
             foreach (['to', 'cc', 'bcc'] as $k) {
-                $h = $m->getHeader($k);
-                $out[$k] = $h instanceof \ZBateson\MailMimeParser\Header\AddressHeader
-                    ? array_map(fn ($a) => $a->getEmail(), $h->getAddresses()) : [];
+                $out[$k] = Mime::headerAddresses($m->getHeader($k));
             }
             $out['subject'] = (string) $m->getSubject();
             $text = (string) $m->getTextContent();

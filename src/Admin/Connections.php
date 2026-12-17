@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace AnyMailMcp\Admin;
 
 use AnyMailMcp\OAuth;
-use AnyMailMcp\Users;
 
 /**
  * Connected apps (sign out) and static access tokens (create, delete).
@@ -35,11 +34,7 @@ final class Connections
                     }
                     break;
                 case 'delete_token':
-                    $this->updateTokens(function (array &$t) use ($id, $scope): void {
-                        if (isset($t[$id]) && ($scope === null || Users::ownerOf($t[$id]) === $scope)) {
-                            unset($t[$id]);
-                        }
-                    });
+                    $ui->oauth->deleteApiTokens([$id], $scope);
                     $ui->session->flash('ok', 'Token deleted.');
                     break;
                 case 'create_token':
@@ -55,12 +50,10 @@ final class Connections
                 $ui->redirect('/admin/connections');
             }
         }
-        $tokens = array_filter((array) $ui->cfg->get('api_tokens', []),
-            fn ($t) => $scope === null || Users::ownerOf($t) === $scope);
         $names = $ui->userNames();
         $ui->page('Connections', 'connections', [
             'clients' => $ui->oauth->clients($scope),
-            'tokens' => $tokens,
+            'tokens' => $ui->oauth->apiTokens($scope),
             'newToken' => $newToken,
             'names' => $names,
             'showPerson' => $scope === null && count($names) > 1,
@@ -89,25 +82,15 @@ final class Connections
         if ($created === null) {
             return [null, 'Too many apps were registered in the last hour. Please try again later.'];
         }
-        $base = \AnyMailMcp\Http::baseUrl($ui->cfg);
         return [[
             'OAuth client ID' => $created[0],
             'Token endpoint auth method' => 'none',
-            'Scopes / base scopes' => \AnyMailMcp\OAuth::SCOPE,
-            'Auth URL' => $base . '/oauth/authorize',
-            'Token URL' => $base . '/oauth/token',
-            'Registration URL' => $base . '/oauth/register',
-            'Authorization server base' => $base,
-            'Resource' => $base . '/mcp',
+            'Scopes / base scopes' => OAuth::SCOPE,
+            'Auth URL' => $ui->url('/oauth/authorize'),
+            'Token URL' => $ui->url('/oauth/token'),
+            'Registration URL' => $ui->url('/oauth/register'),
+            'Authorization server base' => $ui->base,
+            'Resource' => $ui->url('/mcp'),
         ], null];
-    }
-
-    /** @param callable(array &$tokens): void $change */
-    private function updateTokens(callable $change): void
-    {
-        $tokens = (array) $this->ui->cfg->get('api_tokens', []);
-        $change($tokens);
-        $this->ui->cfg->set('api_tokens', $tokens);
-        $this->ui->cfg->save();
     }
 }

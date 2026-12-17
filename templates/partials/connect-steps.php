@@ -1,4 +1,6 @@
-<?php /** @var string $base @var string $mcpUrl @var Closure $e */ ?>
+<?php /** @var string $base @var Closure $e */
+$mcpUrl = $base . '/mcp';
+?>
 <p class="muted">Pick the app you use. Menu names were checked in December 2026; if they differ slightly in your version, look for "Connectors" or "custom MCP server".</p>
 
 <details class="client" open>

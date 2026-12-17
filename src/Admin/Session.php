@@ -128,11 +128,18 @@ final class Session
                 $d['sessions'][$key]['flash'][] = [$kind, $message];
             }
         });
+        if ($this->record !== null) {
+            $this->record['flash'][] = [$kind, $message];
+        }
     }
 
     /** @return list<array{0: string, 1: string}> */
     public function takeFlash(): array
     {
+        if (($this->record['flash'] ?? []) === []) {
+            return []; // most page views: no need to open the store again
+        }
+        $this->record['flash'] = [];
         $key = $this->key();
         return $this->store->transaction(function (array &$d) use ($key): array {
             $f = $d['sessions'][$key]['flash'] ?? [];
@@ -151,6 +158,9 @@ final class Session
 
     public function set(string $key, mixed $value): void
     {
+        if ($value === null && $this->get($key) === null) {
+            return;
+        }
         $sid = $this->key();
         $this->store->transaction(function (array &$d) use ($sid, $key, $value): void {
             if (isset($d['sessions'][$sid])) {

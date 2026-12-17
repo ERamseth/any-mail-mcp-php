@@ -6,12 +6,7 @@
     <option value="">All mailboxes</option>
     <?php foreach ($accounts as $a): ?><option value="<?= $e($a) ?>"<?= $a === $account ? ' selected' : '' ?>><?= $e($a) ?></option><?php endforeach ?>
   </select>
-  <?php if ($people !== []): ?>
-  <select name="person" aria-label="Person">
-    <option value="">Everyone</option>
-    <?php foreach ($people as $id => $n): ?><option value="<?= $e($id) ?>"<?= (string) $id === $person ? ' selected' : '' ?>><?= $e($n) ?></option><?php endforeach ?>
-  </select>
-  <?php endif ?>
+  <?= $view('partials/person-select', ['people' => $people, 'person' => $person]) ?>
   <label class="check"><input type="checkbox" name="changes" value="1"<?= $changes ? ' checked' : '' ?>> Only changes (sent, drafts, moved, deleted …)</label>
   <button class="secondary">Show</button>
 </form>

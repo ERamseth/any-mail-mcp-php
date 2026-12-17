@@ -27,13 +27,10 @@ without the <b>send</b> permission Claude only writes drafts, which you send you
 <?= $view('partials/hosting-tips') ?>
 <h3>Gmail, iCloud, Outlook, Yahoo, GMX</h3>
 <p class="muted">They work too, but need some preparation:</p>
-<?php foreach ($hints as $h): ?>
-<p><b><?= $e($h['provider']) ?>:</b> <?= $e($h['hint']) ?>
-  <?php if ($h['url']): ?><a href="<?= $e($h['url']) ?>" target="_blank" rel="noopener">Open settings</a><?php endif ?></p>
-<?php endforeach ?>
+<?= $view('partials/provider-hints', ['hints' => $hints]) ?>
 
 <h2 id="connect">3. Connect Claude or ChatGPT</h2>
-<?= $view('partials/connect-steps', ['base' => $base, 'mcpUrl' => $base . '/mcp']) ?>
+<?= $view('partials/connect-steps', ['base' => $base]) ?>
 
 <h2>4. Invite your team (optional)</h2>
 <p>Under <b>People</b> an admin adds colleagues and ticks which mailboxes each may use – e.g. everyone gets <code>info@</code>,
@@ -74,7 +71,7 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
   <li>Open the admin area once. Your mailboxes, people and connections stay: they live in the separate data folder, which the ZIP does not touch.</li>
 </ol>
 <p class="muted">Admins see a notice in the admin area when a new version is out. To be told by e-mail as well, click <i>Watch → Custom → Releases</i> on the <a href="https://github.com/<?= $e(\AnyMailMcp\UpdateCheck::REPO) ?>" target="_blank" rel="noopener">GitHub page</a>.</p>
-<?php if (isset($ui) && $ui->user() !== null && $ui->isAdmin()): $uc = new \AnyMailMcp\UpdateCheck($ui->cfg); $st = $uc->state(); $new = $uc->available(false); ?>
+<?php if ($ui->isAdmin()): $uc = new \AnyMailMcp\UpdateCheck($ui->cfg); $st = $uc->state(); $new = $uc->available(false); ?>
 <div class="info">
   This installation: <b><?= $e(\AnyMailMcp\McpServer::VERSION) ?></b>.
   <?php if (!$uc->enabled()): ?>Checking for new versions is off.

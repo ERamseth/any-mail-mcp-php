@@ -22,7 +22,7 @@ final class Invites
             throw new UserError('response must be accept, decline or tentative');
         }
         if ($send) {
-            Account::requirePermission($acc, 'send', 'Sending');
+            Account::requirePermission($acc, 'send');
         }
         $im = $this->mail->imap($acc);
         $m = $im->fetch($folder, $uid);

@@ -119,7 +119,8 @@ final class SafetyTest extends TestCase
         $d = $tools->call('save_draft', ['account' => self::A, 'to' => self::STRANGER, 'subject' => 'Draft to stranger', 'body' => 'hello']);
         $r = $this->ai()->call('send_draft', ['account' => self::A, 'uid' => $d['uid']]);
         $this->assertTrue($r['pending_approval'] ?? false);
-        $item = (new Approvals($this->dir))->list()[0];
+        $queue = new Approvals($this->dir);
+        $item = $queue->get($queue->list()[0]['id']);
         $this->assertSame((int) $d['uid'], (int) $item['draft']['uid']);
         $out = $tools->outbox()->sendApproved($tools->mail()->account(self::A), $item);
         $this->assertTrue($out['sent']);
@@ -210,7 +211,8 @@ final class SafetyTest extends TestCase
     public function testApprovalChecksTheSendPermissionAgain(): void
     {
         $this->ai()->call('send_message', ['account' => self::A, 'to' => self::STRANGER, 'subject' => 'Later', 'body' => 'x']);
-        $item = (new Approvals($this->dir))->list()[0];
+        $queue = new Approvals($this->dir);
+        $item = $queue->get($queue->list()[0]['id']);
         $acc = $this->cfg->get('accounts');
         $acc[self::A]['permissions']['send'] = false; // switched off while the e-mail waited
         $this->cfg->set('accounts', $acc);

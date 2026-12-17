@@ -33,9 +33,7 @@ final class AttachmentReader
             return self::eml($data);
         }
         if (in_array($ext, ['txt', 'csv', 'tsv', 'json', 'log', 'md', 'xml', 'ics', 'vcf', 'html', 'htm'], true)) {
-            if (!mb_check_encoding($data, 'UTF-8')) {
-                $data = mb_convert_encoding($data, 'UTF-8', 'Windows-1252');
-            }
+            $data = Mime::toUtf8($data);
             if ($ext === 'html' || $ext === 'htm') {
                 // Only what a reader of the page sees: text hidden with styles is how instructions get smuggled in.
                 return self::okVisible('', Visible::body('', $data));

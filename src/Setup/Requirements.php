@@ -35,7 +35,7 @@ final class Requirements
             $writable = false;
         }
         $inside = str_starts_with($cfg->dataDir, $cfg->appDir . '/');
-        $r[] = ['Data folder writable', $writable ? 'ok' : 'fail', $writable ? self::shortPath($cfg) : 'PHP cannot write to ' . $cfg->dataDir . '. Make the folder writable for the web server.'];
+        $r[] = ['Data folder writable', $writable ? 'ok' : 'fail', $writable ? ($inside ? 'inside the app folder: ' . basename($cfg->dataDir) . '/' : $cfg->dataDir) : 'PHP cannot write to ' . $cfg->dataDir . '. Make the folder writable for the web server.'];
         if ($inside) {
             $public = self::publiclyReadable($base);
             $r[] = ['Data folder protected', match ($public) { false => 'ok', true => 'fail', null => 'warn' },
@@ -53,11 +53,6 @@ final class Requirements
     public static function passed(array $checks): bool
     {
         return !in_array('fail', array_column($checks, 1), true);
-    }
-
-    private static function shortPath(Config $cfg): string
-    {
-        return str_starts_with($cfg->dataDir, $cfg->appDir . '/') ? 'inside the app folder: ' . basename($cfg->dataDir) . '/' : $cfg->dataDir;
     }
 
     /** true = data/index.html is served, false = blocked, null = unknown (self-request impossible). */

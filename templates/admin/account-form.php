@@ -1,10 +1,9 @@
 <?php
 /**
  * @var array $acc normalized account @var bool $isNew @var list<array{0: string, 1: string}> $notice
- * @var array<string, string> $people id => label @var list<string> $access @var list<array> $activity @var list<string> $languages @var string $action @var bool $sameSmtpPassword @var list<array> $hints @var bool $failed
+ * @var array<string, string> $people id => label @var list<string> $access @var list<array> $activity @var array<string, string> $languages code => name @var string $action @var bool $sameSmtpPassword @var list<array> $hints @var bool $failed
  * @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view
  */
-$labels = ['en' => 'English', 'de' => 'Deutsch'];
 $encryptions = ['ssl' => 'SSL/TLS', 'starttls' => 'STARTTLS', 'none' => 'none (insecure)'];
 $permissions = [
     'send' => ['Send e-mails', 'Without it Claude only writes drafts, which you send yourself from your mail app. Recommended: off at first.'],
@@ -14,11 +13,7 @@ $permissions = [
 ];
 ?>
 <?php if ($isNew): ?><?= $view('partials/steps', ['current' => 2]) ?><?php else: ?>
-<div class="mb-links tabs">
-  <b>Settings</b>
-  <a href="<?= $e($ui->url('/admin/signature?email=' . rawurlencode($acc['email']))) ?>">Signature</a>
-  <a href="<?= $e($ui->url('/admin/activity?account=' . rawurlencode($acc['email']))) ?>">Activity</a>
-</div>
+<?= $view('partials/mailbox-tabs', ['ui' => $ui, 'email' => $acc['email'], 'current' => 'settings']) ?>
 <?php endif ?>
 <?php foreach ($notice as [$kind, $msg]): ?><div class="alert <?= $e($kind) ?>"><?= $e($msg) ?></div><?php endforeach ?>
 <?php foreach ($hints as $h): ?>
@@ -34,7 +29,7 @@ IMAP is for reading, SMTP for sending.</p>
   <div class="grid">
     <div><label for="name">Name shown to recipients</label><input id="name" name="name" value="<?= $e($acc['name']) ?>"></div>
     <div><label for="lang">Language</label><select id="lang" name="language">
-      <?php foreach ($languages as $l): ?><option value="<?= $e($l) ?>"<?= $l === $acc['language'] ? ' selected' : '' ?>><?= $e($labels[$l] ?? $l) ?></option><?php endforeach ?>
+      <?php foreach ($languages as $l => $label): ?><option value="<?= $e($l) ?>"<?= $l === $acc['language'] ? ' selected' : '' ?>><?= $e($label) ?></option><?php endforeach ?>
     </select></div>
   </div>
 

@@ -30,24 +30,33 @@ final class FileStore
         if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
             throw new RuntimeException('Storage directory unavailable');
         }
-        $h = fopen($this->file . '.lock', 'c');
-        if ($h === false) {
-            throw new RuntimeException('Storage unavailable');
-        }
-        try {
-            if (!flock($h, LOCK_EX)) {
-                throw new RuntimeException('Storage lock failed');
-            }
+        return self::locked($this->file, function () use ($fn): mixed {
             $stored = is_file($this->file) ? (string) file_get_contents($this->file) : '';
             $data = self::decode($stored);
             $result = $fn($data);
             // Text that is not UTF-8 (from a mail header, say) is stored with replacement characters rather than failing.
             $out = self::GUARD . json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-            if ($out === $stored || ($stored === '' && $data === [])) {
-                return $result; // read-only access: nothing to write
+            if ($out !== $stored && ($stored !== '' || $data !== [])) { // else nothing changed
+                Config::atomicWrite($this->file, $out);
             }
-            Config::atomicWrite($this->file, $out);
             return $result;
+        });
+    }
+
+    /**
+     * Runs $fn while holding the exclusive lock "<file>.lock" and returns its result.
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    public static function locked(string $file, callable $fn): mixed
+    {
+        $h = fopen($file . '.lock', 'c');
+        if ($h === false || !flock($h, LOCK_EX)) {
+            throw new RuntimeException('Cannot lock ' . basename($file));
+        }
+        try {
+            return $fn();
         } finally {
             flock($h, LOCK_UN);
             fclose($h);

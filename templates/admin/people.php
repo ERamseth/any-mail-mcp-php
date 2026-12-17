@@ -1,7 +1,7 @@
 <?php
 /** @var array<string, array> $users @var string $me @var list<string> $mailboxes @var ?array{name: string, url: string} $invite @var ?string $error
  *  @var AnyMailMcp\Admin\Ui $ui @var Closure $e */
-$boxes = function (string $prefix, array $selected) use ($mailboxes, $e): string {
+$boxes = function (array $selected) use ($mailboxes, $e): string {
     if ($mailboxes === []) {
         return '<p class="muted">No mailboxes yet.</p>';
     }
@@ -23,7 +23,7 @@ They only see the mailboxes you tick here – and they never see mailbox passwor
 <p class="muted">They open it, choose a password and can connect Claude or ChatGPT right away.</p>
 <?php endif ?>
 
-<?php foreach ($users as $id => $u): $id = (string) $id; ?>
+<?php foreach ($users as $u): $id = $u['id']; ?>
 <details class="client"<?= count($users) === 1 ? ' open' : '' ?>>
   <summary><?= $e($u['name']) ?> <span class="muted">– <?= $e($u['login']) ?> · <?= $u['role'] === 'admin' ? 'Admin' : 'User' ?>
     · <?= count($u['mailboxes']) ?> mailbox<?= count($u['mailboxes']) === 1 ? '' : 'es' ?><?= $u['password_hash'] === null ? ' · invitation open' : '' ?><?= $id === $me ? ' · you' : '' ?></span></summary>
@@ -31,7 +31,7 @@ They only see the mailboxes you tick here – and they never see mailbox passwor
     <?= $ui->csrf() ?><input type="hidden" name="id" value="<?= $e($id) ?>">
     <label>Role</label><?= $roleSelect($u['role']) ?>
     <label>Mailboxes <?= $e($u['name']) ?> can use in Claude / ChatGPT</label>
-    <?= $boxes('m', $u['mailboxes']) ?>
+    <?= $boxes($u['mailboxes']) ?>
     <div class="row">
       <button name="action" value="update">Save</button>
       <button class="secondary" name="action" value="invite"><?= $u['password_hash'] === null ? 'New invitation link' : 'Password reset link' ?></button>
@@ -51,7 +51,7 @@ They only see the mailboxes you tick here – and they never see mailbox passwor
   </div>
   <label>Role</label><?= $roleSelect('user') ?>
   <label>Mailboxes they can use</label>
-  <?= $boxes('n', []) ?>
+  <?= $boxes([]) ?>
   <div class="row"><button>Add and create invitation link</button></div>
 </form>
 <p class="muted">No e-mail is sent: you get a link to pass on. Removing a person signs them out of all their apps immediately.</p>

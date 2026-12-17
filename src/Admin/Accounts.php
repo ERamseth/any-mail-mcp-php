@@ -110,14 +110,14 @@ final class Accounts
         $this->refuseIfAddedMeanwhile($stored, $acc['email']);
         $notice = array_map(fn ($m) => ['err', $m], $this->validate($acc));
         if ($notice === []) {
-            [$ok, $notice] = $this->connectionTest($acc);
+            [$ok, $notice, $inbox, $imapError] = $this->connectionTest($acc);
             if (!$ok && $this->ui->post('save_anyway') === '') {
                 array_unshift($notice, ['err', 'The connection test failed. Fix the settings, or tick "Save anyway".']);
             } else {
                 $this->refuseIfAddedMeanwhile($stored, $acc['email']); // the test can take a while
                 $this->persist($acc);
                 $this->ui->users->setMailboxUsers($acc['email'], $this->postedAccess());
-                (new MailboxStatus($this->ui->cfg, $this->crypto))->check($acc);
+                (new MailboxStatus($this->ui->cfg, $this->crypto))->record($acc['email'], $inbox, $imapError);
                 $this->ui->session->set(self::DRAFT, null);
                 $this->ui->session->flash('ok', 'Saved ' . $acc['email'] . '.');
                 $this->ui->redirect('/admin/account?email=' . rawurlencode($acc['email']));
@@ -140,23 +140,16 @@ final class Accounts
 
     private function test(array $stored): never
     {
-        [, $notice] = $this->connectionTest($stored);
-        (new MailboxStatus($this->ui->cfg, $this->crypto))->check($stored);
+        [, $notice, $inbox, $imapError] = $this->connectionTest($stored);
+        (new MailboxStatus($this->ui->cfg, $this->crypto))->record($stored['email'], $inbox, $imapError);
         $this->showForm($stored, false, $notice);
     }
 
     private function remove(string $email): never
     {
-        self::removeMailbox($this->ui->cfg, $this->ui->users, $email);
+        $this->ui->users->removeMailbox($email);
         $this->ui->session->flash('ok', 'Removed ' . $email . '. No mail was deleted.');
         $this->ui->redirect('/admin');
-    }
-
-    /** Removes a mailbox from the settings and from everyone's access (no mail is deleted). */
-    public static function removeMailbox(Config $cfg, Users $users, string $email): void
-    {
-        $cfg->updateAccount($email, fn () => null);
-        $users->setMailboxUsers($email, []);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -226,11 +219,12 @@ final class Accounts
         return $e;
     }
 
-    /** @return array{0: bool, 1: list<array{0: string, 1: string}>} overall result and messages */
+    /** @return array{0: bool, 1: list<array{0: string, 1: string}>, 2: ?array, 3: ?string} overall result, messages, INBOX counters, IMAP error */
     private function connectionTest(array $acc): array
     {
         $acc = Account::withSecrets($acc, $this->crypto);
         $lines = [];
+        $inbox = $imapError = null;
         try {
             $im = new Imap($acc);
             $count = count($im->folders());
@@ -239,13 +233,15 @@ final class Accounts
                 $special[] = $label . ': ' . ($im->specialFolder($k) ?? 'not found');
             }
             $lines[] = ['ok', 'IMAP: signed in, ' . $count . ' folders. ' . implode(', ', $special) . '.'];
+            $inbox = $im->status('INBOX');
         } catch (Throwable $e) {
-            $lines[] = ['err', 'IMAP: ' . $e->getMessage()];
+            $imapError = $e->getMessage();
+            $lines[] = ['err', 'IMAP: ' . $imapError];
         }
         unset($im);
         $smtp = Smtp::test($acc['smtp'], $acc['email']);
         $lines[] = $smtp['ok'] ? ['ok', 'SMTP: signed in, sending works.'] : ['err', 'SMTP: ' . $smtp['error']];
-        return [!in_array('err', array_column($lines, 0), true), $lines];
+        return [!in_array('err', array_column($lines, 0), true), $lines, $inbox, $imapError];
     }
 
     /** Writes the form fields into the stored account, keeping settings the form does not show (signature, folders ...). */

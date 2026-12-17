@@ -12,13 +12,11 @@ declare(strict_types=1);
 //   php bin/amm set <key> <json>        e.g. set public_url '"https://mail.example.com"'
 
 use AnyMailMcp\Account;
-use AnyMailMcp\Admin\Accounts;
 use AnyMailMcp\Config;
 use AnyMailMcp\Crypto;
 use AnyMailMcp\Mail\Imap;
 use AnyMailMcp\Mail\Mime;
 use AnyMailMcp\Mail\Smtp;
-use AnyMailMcp\Admin\Session;
 use AnyMailMcp\OAuth;
 use AnyMailMcp\Users;
 
@@ -52,7 +50,7 @@ $secret = function (string $q): string {
     echo "\n";
     return $v;
 };
-$yes = fn (string $q, bool $default = false) => in_array(strtolower($ask($q . ' (y/n)', $default ? 'y' : 'n')), ['y', 'yes', 'j', 'ja'], true);
+$yes = fn (string $q) => in_array(strtolower($ask($q . ' (y/n)', 'n')), ['y', 'yes', 'j', 'ja'], true);
 /** The id of the person with this login (asked for when not given); exits when there is no such person. */
 $person = function (?string $login, string $question) use ($users, $ask): string {
     if ($users->all() === []) {
@@ -85,8 +83,6 @@ switch ($cmd) {
             break;
         }
         $users->setPassword($id, $pw);
-        Session::forConfig($cfg)->endAll($id);
-        OAuth::forConfig($cfg)->revokeUser($id);
         echo 'Password saved for ' . $users->get($id)['login'] . ". They were signed out everywhere and their access tokens were deleted.\n";
         break;
 
@@ -111,15 +107,14 @@ switch ($cmd) {
         }
         $acc['permissions'] = [];
         foreach (Account::PERMISSIONS as $p) {
-            $acc['permissions'][$p] = $yes('Allow ' . $p . '?', false);
+            $acc['permissions'][$p] = $yes('Allow ' . $p . '?');
         }
         $exists = isset($cfg->accounts()[$email]);
         // An existing mailbox keeps everything not asked here (signature, folders, safety rules).
         $cfg->updateAccount($email, fn (array $raw) => array_replace($raw, $acc));
         if ($users->all() !== []) {
-            $logins = $ask('Who may use it in Claude/ChatGPT? Logins, comma-separated',
-                implode(',', array_map(fn ($id) => $users->get($id)['login'], $exists ? $users->usersOf($email)
-                    : array_map('strval', array_keys(array_filter($users->all(), fn ($u) => $u['role'] === 'admin'))))));
+            $current = array_filter($users->all(), fn ($u) => $exists ? in_array($email, $u['mailboxes'], true) : $u['role'] === 'admin');
+            $logins = $ask('Who may use it in Claude/ChatGPT? Logins, comma-separated', implode(',', array_column($current, 'login')));
             $ids = array_map(fn ($l) => $person(trim($l), 'Login'), array_filter(explode(',', $logins), fn ($l) => trim($l) !== ''));
             $users->setMailboxUsers($email, $ids);
         }
@@ -149,7 +144,7 @@ switch ($cmd) {
         break;
 
     case 'remove-account':
-        Accounts::removeMailbox($cfg, $users, strtolower($argv[2] ?? ''));
+        $users->removeMailbox(strtolower($argv[2] ?? ''));
         echo "Removed.\n";
         break;
 

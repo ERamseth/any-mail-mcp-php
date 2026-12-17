@@ -93,8 +93,7 @@ final class Admin
         if ($ui->isPost()) {
             $error = Users::passwordProblem($ui->post('password'), $ui->post('password2'));
             if ($error === null) {
-                $ui->users->setPassword($id, $ui->post('password'));
-                $ui->signOutEverywhere($id); // a reset link also signs out apps connected with the old password
+                $ui->users->setPassword($id, $ui->post('password')); // also signs out apps connected with an old password
                 $ui->session->start($id);
                 $ui->session->flash('ok', 'Welcome, ' . $user['name'] . '! Your password is set. Now connect Claude or ChatGPT.');
                 $ui->redirect('/admin');
@@ -118,8 +117,8 @@ final class Admin
         }
         if ($action === 'on') {
             $ui->cfg->set('update_check', true);
+            $ui->cfg->save();
         }
-        $ui->cfg->save();
         $check = new \AnyMailMcp\UpdateCheck($ui->cfg);
         $st = $check->checkNow();
         if ($st['error'] !== null) {
@@ -179,8 +178,7 @@ final class Admin
             'otherAddress' => $ui->isAdmin() ? $ui->otherAddress() : null,
             'dataInWebRoot' => $ui->isAdmin() && $ui->cfg->dataInWebRoot(),
             'lastUse' => (new ActivityLog($ui->cfg->dataDir))->lastUse(),
-            'connected' => $ui->oauth->clients($mine) !== []
-                || array_filter((array) $ui->cfg->get('api_tokens', []), fn ($t) => Users::ownerOf($t) === $mine) !== [],
+            'connected' => $ui->oauth->clients($mine) !== [] || $ui->oauth->apiTokens($mine) !== [],
         ]);
     }
 
@@ -244,8 +242,7 @@ final class Admin
             [$ok, $error] = $ui->oauth->checkLogin(Http::clientIp($ui->cfg), $user['login'], $ui->post('current'));
             $error ??= Users::passwordProblem($ui->post('password'), $ui->post('password2'));
             if ($ok !== null && $error === null) {
-                $ui->users->setPassword($ui->userId(), $ui->post('password'));
-                $ui->signOutEverywhere($ui->userId()); // apps connected with the old password must sign in again
+                $ui->users->setPassword($ui->userId(), $ui->post('password')); // ends this session too
                 $ui->session->start($ui->userId());
                 $ui->session->flash('ok', 'Password changed. For safety, all your apps were signed out and your access tokens deleted – reconnect Claude or ChatGPT with the new password.');
                 $ui->redirect('/admin/profile');

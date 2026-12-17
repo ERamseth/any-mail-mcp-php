@@ -117,14 +117,12 @@ final class MailService
     {
         $im = $this->imap($acc);
         $m = $im->fetch($folder, $uid);
-        $h = Mime::parseHeaders($im->rawHeader($m));
+        $h = Imap::headers($m);
         $body = $im->body($m);
-        $out = ['account' => $acc['email'], 'folder' => $folder] + $im->summary($m);
-        // Header text a sender controls: invisible characters are removed (summary() does it for subject, from and to).
-        $hidden = 0;
-        Visible::cleanAll([(string) $m->subject(), Imap::fmt($m->from()), implode(', ', array_map([Imap::class, 'fmt'], $m->to()))], $hidden);
+        $hidden = 0; // invisible characters removed from header texts, which a sender controls
+        $out = ['account' => $acc['email'], 'folder' => $folder] + $im->summary($m, $hidden);
         if ($cc = $m->cc()) {
-            $out['cc'] = Visible::cleanAll(implode(', ', array_map([Imap::class, 'fmt'], $cc)), $hidden);
+            $out['cc'] = Visible::cleanAll(Imap::fmtList($cc), $hidden);
         }
         if ($rt = $m->replyTo()) {
             $out['reply_to'] = Visible::cleanAll(Imap::fmt($rt), $hidden);
@@ -148,7 +146,7 @@ final class MailService
             $out['safety_warnings'][] = $hidden . ' invisible characters were removed from the sender, recipients, subject or invitation.';
         }
         if ($markSeen && !$out['seen']) {
-            $im->setFlags($folder, [$uid], ['seen' => true]);
+            $im->storeFlags([$uid], ['seen' => true]);
             $out['seen'] = true;
         }
         return $out;
@@ -158,7 +156,7 @@ final class MailService
     {
         $im = $this->imap($acc);
         $m = $im->fetch($folder, $uid, false);
-        $ids = self::threadIds(Mime::parseHeaders($im->rawHeader($m)));
+        $ids = self::threadIds(Imap::headers($m));
         $core = trim(preg_replace('/^(\s*(re|aw|wg|fw|fwd|antw|sv|vs|tr)(\[\d+\])?\s*:\s*)+/i', '', (string) $m->subject()) ?? '');
         $folders = array_values(array_unique(array_filter([$folder, 'INBOX', $im->specialFolder('sent')])));
         $found = [];
@@ -176,7 +174,7 @@ final class MailService
                     if ($cm === null) {
                         continue; // deleted since the search
                     }
-                    $ch = Mime::parseHeaders($im->rawHeader($cm));
+                    $ch = Imap::headers($cm);
                     $cids = self::threadIds($ch);
                     $linked = ($f === $folder && $c === $uid) || ($ids !== [] && array_intersect($ids, $cids) !== []);
                     if (!$linked) {
@@ -249,7 +247,7 @@ final class MailService
 
     public function moveMessages(array $acc, string $folder, array $uids, string $target): array
     {
-        Account::requirePermission($acc, 'move', 'Moving messages');
+        Account::requirePermission($acc, 'move');
         if ($folder === $target) {
             throw new UserError('Source and target folder are the same');
         }
@@ -260,23 +258,27 @@ final class MailService
 
     public function deleteMessages(array $acc, string $folder, array $uids, bool $permanent): array
     {
-        Account::requirePermission($acc, 'delete', 'Deleting messages');
+        Account::requirePermission($acc, 'delete');
         $im = $this->imap($acc);
-        $trash = $im->specialFolder('trash');
-        if ($permanent || $trash === null || strcasecmp($folder, $trash) === 0) {
-            if (!$permanent && $trash === null) {
-                throw new UserError('No trash folder found; set it in the account settings or pass permanent true to delete for good');
-            }
+        if ($this->deletesForGood($acc, $folder, $permanent)) {
             $im->expunge($folder, $uids);
             return ['deleted_permanently' => count($uids), 'folder' => $folder, 'uids' => $uids];
         }
+        $trash = $im->specialFolder('trash')
+            ?? throw new UserError('No trash folder found; set it in the account settings or pass permanent true to delete for good');
         $im->move($folder, $uids, $trash);
         return ['moved_to_trash' => count($uids), 'from' => $folder, 'trash_folder' => $trash, 'uids' => $uids];
     }
 
+    /** Whether deleting from $folder removes messages for good: when asked for, or when it is the trash. */
+    public function deletesForGood(array $acc, string $folder, bool $permanent): bool
+    {
+        return $permanent || strcasecmp($folder, (string) $this->imap($acc)->specialFolder('trash')) === 0;
+    }
+
     public function createFolder(array $acc, string $name): array
     {
-        Account::requirePermission($acc, 'folders', 'Folder management');
+        Account::requirePermission($acc, 'folders');
         $this->assertNoSpecialName($acc, $name, false);
         $this->imap($acc)->createFolder($name);
         return ['created' => $name];
@@ -284,7 +286,7 @@ final class MailService
 
     public function renameFolder(array $acc, string $from, string $to): array
     {
-        Account::requirePermission($acc, 'folders', 'Folder management');
+        Account::requirePermission($acc, 'folders');
         $this->assertNotSystemFolder($acc, $from);
         $this->assertNoSpecialName($acc, $to, true);
         $this->imap($acc)->renameFolder($from, $to);
@@ -293,7 +295,7 @@ final class MailService
 
     public function deleteFolder(array $acc, string $name): array
     {
-        Account::requirePermission($acc, 'folders', 'Folder management');
+        Account::requirePermission($acc, 'folders');
         $this->assertNotSystemFolder($acc, $name);
         $im = $this->imap($acc);
         // When STATUS gives no count, count the messages directly: an unknown count must not pass as empty.

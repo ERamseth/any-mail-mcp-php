@@ -1,14 +1,11 @@
 <?php /** @var AnyMailMcp\Admin\Ui $ui @var Closure $e */
-$u = $ui->user();
-$here = (string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-$path = fn (string $p) => (string) parse_url($ui->url($p), PHP_URL_PATH);
-$section = match (true) {
-    $here === $path('/admin/activity') => 'activity',
-    $here === $path('/admin/stats') => 'stats',
-    $here === $path('/admin/approvals') => 'approvals',
-    $here === $path('/admin/connections') => 'connections',
-    $here === $path('/admin/users') => 'people',
-    $here === $path('/admin/profile') || $here === $path('/admin/password') => 'profile',
+$section = match (AnyMailMcp\Http::route()) {
+    '/admin/activity' => 'activity',
+    '/admin/stats' => 'stats',
+    '/admin/approvals' => 'approvals',
+    '/admin/connections' => 'connections',
+    '/admin/users' => 'people',
+    '/admin/profile', '/admin/password' => 'profile',
     default => 'overview',
 };
 $icon = [
@@ -24,10 +21,8 @@ $tabs = ['overview' => ['/admin', 'Overview'], 'activity' => ['/admin/activity',
     'connections' => ['/admin/connections', 'Connections']]
     + ($pending > 0 || $section === 'approvals' ? ['approvals' => ['/admin/approvals', 'Approvals']] : [])
     + ($ui->isAdmin() ? ['people' => ['/admin/users', 'People']] : []);
-$name = (string) ($u['name'] ?? 'Profile');
-$initial = mb_strtoupper(mb_substr(trim($name) !== '' ? $name : '?', 0, 1));
 ?>
-<nav class="top<?= count($tabs) > 6 ? ' many' : '' ?>" aria-label="Main">
+<nav class="top" aria-label="Main">
   <div class="tabs">
   <?php foreach ($tabs as $key => [$href, $label]): ?>
     <a href="<?= $e($ui->url($href)) ?>"<?= $key === $section ? ' class="on" aria-current="page"' : '' ?>><svg viewBox="0 0 24 24" aria-hidden="true"><?= $icon[$key] ?></svg><?= $e($label) ?><?php if ($key === 'approvals' && $pending > 0): ?><span class="count-badge"><?= $pending ?></span><?php endif ?></a>

@@ -8,7 +8,7 @@ namespace AnyMailMcp;
  * large or permanent deletions. One file per item in <data>/approvals/ (e-mails can be large).
  *
  * Item: id, created, expires, user, user_name, app, account, kind (send|tool), reason, summary
- *   send: message (exact MIME as it will be stored in Sent, incl. Bcc), recipients, new_recipients, draft {folder, uid}|null
+ *   send: message_base64 (exact MIME as it will be stored in Sent, incl. Bcc; "message", not encoded, in older items), recipients, new_recipients, draft {folder, uid}|null
  *   tool: tool, args
  * An approved e-mail is sent exactly as shown – the AI cannot change it afterwards.
  */
@@ -53,21 +53,14 @@ final class Approvals
         return $item;
     }
 
-    public function remove(string $id): void
-    {
-        $file = $this->file($id);
-        if ($file !== null) {
-            (new FileStore($file))->delete();
-        }
-    }
-
-    /** @return list<array> newest first; for one person, or all (admins) */
+    /** @return list<array> newest first, without the e-mails themselves (see get()); for one person, or all (admins) */
     public function list(?string $user = null): array
     {
         $out = [];
         foreach ($this->files($user) as $f) {
             $item = $this->load($f);
             if ($item !== null) {
+                unset($item['message'], $item['message_base64']); // can be large
                 $out[] = $item;
             }
         }

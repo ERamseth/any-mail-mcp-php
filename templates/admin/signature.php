@@ -2,15 +2,11 @@
 /** @var array $acc @var array $sig @var ?string $error @var ?string $logoUrl @var list<array{text: ?string, html: ?string, preview: ?string}> $variants
  *  @var bool $undo
  *  @var bool $isAdmin @var bool $uses @var ?array $personal @var ?string $personalPreview
- *  @var AnyMailMcp\Admin\Ui $ui @var Closure $e */
+ *  @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view */
 $q = '?email=' . rawurlencode($acc['email']);
 ?>
 <?php if ($isAdmin): ?>
-<div class="mb-links tabs">
-  <a href="<?= $e($ui->url('/admin/account' . $q)) ?>">Settings</a>
-  <b>Signature</b>
-  <a href="<?= $e($ui->url('/admin/activity?account=' . rawurlencode($acc['email']))) ?>">Activity</a>
-</div>
+<?= $view('partials/mailbox-tabs', ['ui' => $ui, 'email' => $acc['email'], 'current' => 'signature']) ?>
 <?php endif ?>
 <?php if ($error): ?><div class="alert err"><?= $e($error) ?></div><?php endif ?>
 
