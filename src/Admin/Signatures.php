@@ -236,7 +236,11 @@ final class Signatures
     private function savePersonal(array $acc): never
     {
         $text = $this->postedText();
-        $html = trim($this->ui->post('html'));
+        $html = trim(str_replace("\r\n", "\n", $this->ui->post('html')));
+        $old = $this->ui->user()['signatures'][$acc['email']] ?? null;
+        if ($old !== null && in_array($html, [self::buildHtml((string) $old['text'], true), self::buildHtml((string) $old['text'], false)], true)) {
+            $html = ''; // it was built from the old text, not written by the person: build it again
+        }
         if ($html === '' && $text !== '' && $this->ui->post('with_logo') !== '' && isset($acc['signature']['images']['logo'])) {
             $html = self::buildHtml($text, true);
         }

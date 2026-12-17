@@ -63,11 +63,17 @@ final class Config
             return rtrim($env, '/');
         }
         $sibling = self::siblingDir($appDir);
-        if (is_dir($sibling)) {
+        $inside = $appDir . '/data';
+        if (self::inUse($sibling, $inside)) {
             return $sibling;
         }
-        $inside = $appDir . '/data';
         return self::moveOutOfWebRoot($inside, $sibling) ? $sibling : $inside;
+    }
+
+    /** A sibling folder that was only just created (nothing moved into it yet) must not hide the settings still in data/. */
+    private static function inUse(string $sibling, string $inside): bool
+    {
+        return is_dir($sibling) && (is_file($sibling . '/config.php') || !is_file($inside . '/config.php'));
     }
 
     private static function siblingDir(string $appDir): string
@@ -90,7 +96,7 @@ final class Config
             return false;
         }
         try {
-            if (is_dir($sibling)) {
+            if (self::inUse($sibling, $inside)) {
                 return true; // another request just did it
             }
             $ok = is_dir($inside) ? @rename($inside, $sibling) : @mkdir($sibling, 0700);
@@ -156,15 +162,14 @@ final class Config
      */
     public function updateAccount(string $email, callable $fn): void
     {
-        $all = $this->get('accounts', []);
-        $raw = $fn(is_array($all[$email] ?? null) ? $all[$email] : []);
-        if ($raw === null) {
-            unset($all[$email]);
-        } else {
-            $all[$email] = $raw;
-        }
-        $this->set('accounts', $all);
-        $this->save();
+        $this->update(function (array &$data) use ($email, $fn): void {
+            $raw = $fn(is_array($data['accounts'][$email] ?? null) ? $data['accounts'][$email] : []);
+            if ($raw === null) {
+                unset($data['accounts'][$email]);
+            } else {
+                $data['accounts'][$email] = $raw;
+            }
+        });
     }
 
     public function isInstalled(): bool
@@ -200,29 +205,41 @@ final class Config
         return array_values(array_filter(array_map('strtolower', (array) $hosts), 'is_string'));
     }
 
-    /**
-     * Saves what this request changed. Another request may have saved in the meantime (an account test
-     * can take a minute), so the file is read again under a lock and only the changed settings are
-     * written into it: for maps such as accounts, users and api_tokens, only the changed entries.
-     */
+    /** Saves what this request changed with set(), see update(). */
     public function save(): void
+    {
+        $this->update(static fn () => null);
+    }
+
+    /**
+     * Changes the settings as they are stored now: another request may have saved since this one started
+     * (an account test can take a minute), so the file is read again under a lock before $fn changes it.
+     * Anything changed with set() before is applied first: for maps such as accounts and users, only the changed entries.
+     * $fn must not call save() or update() itself.
+     * @template T
+     * @param callable(array &$data): T $fn
+     * @return T
+     */
+    public function update(callable $fn): mixed
     {
         $this->ensureDataDir();
         $file = $this->dataDir . '/config.php';
-        FileStore::locked($file, function () use ($file): void {
+        return FileStore::locked($file, function () use ($file, $fn): mixed {
             if (function_exists('opcache_invalidate')) {
                 @opcache_invalidate($file, true);
             }
             $current = self::read($file);
-            $this->data = self::merge($this->base, $this->data, $current);
-            if ($this->data !== $current) {
+            $data = self::merge($this->base, $this->data, $current);
+            $result = $fn($data);
+            if ($data !== $current) {
                 self::atomicWrite($file, "<?php\n// any-mail-mcp-php configuration. Managed by setup/admin; edit with care.\nreturn "
-                    . var_export($this->data, true) . ";\n");
+                    . var_export($data, true) . ";\n");
                 if (function_exists('opcache_invalidate')) {
                     @opcache_invalidate($file, true);
                 }
             }
-            $this->base = $this->data;
+            $this->data = $this->base = $data;
+            return $result;
         });
     }
 

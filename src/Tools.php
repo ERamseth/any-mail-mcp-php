@@ -232,7 +232,13 @@ final class Tools
         $what = $move
             ? 'Move ' . count($uids) . ' message(s) from ' . $folder . ' to ' . $args['target_folder']
             : ($permanent ? 'Delete ' . count($uids) . ' message(s) in ' . $folder . ' for good' : 'Move ' . count($uids) . ' message(s) from ' . $folder . ' to the trash');
-        return $this->guard->holdTool($acc, $name, $args, $reason, $what);
+        $messages = $im->summaries($folder, $uids);
+        $missing = array_diff($uids, array_column($messages, 'uid'));
+        if ($missing !== []) {
+            throw new UserError('UID(s) ' . implode(', ', $missing) . ' not found in "' . $folder . '"');
+        }
+        return $this->guard->holdTool($acc, $name, $args, $reason, $what,
+            array_map(fn ($s) => ['from' => $s['from'], 'subject' => $s['subject'], 'date' => $s['date']], $messages));
     }
 
     private function related(array $acc, string $folder, array $args, bool $forward): array

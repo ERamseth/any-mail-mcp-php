@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AnyMailMcp\Setup;
 
 use AnyMailMcp\Mail\Mime;
+use AnyMailMcp\Mail\PublicProviders;
 
 /**
  * What users of well-known providers must do before IMAP/SMTP sign-in works.
@@ -19,13 +20,13 @@ final class ProviderHints
         '/\b(icloud\.com|me\.com|mac\.com)\b/' => ['iCloud Mail',
             'Use an app-specific password: Apple Account → Sign-In and Security → App-Specific Passwords. The username is your full iCloud address.',
             'https://account.apple.com'],
-        '/\b(outlook\.com|hotmail\.\w+|live\.\w+|msn\.com|office365\.com)\b/' => ['Outlook.com / Microsoft 365',
+        '/\b(?:(?:' . PublicProviders::MICROSOFT . ')' . PublicProviders::ENDING . '|office365\.com)\b/' => ['Outlook.com / Microsoft 365',
             'Microsoft has switched off password sign-in for IMAP on personal Outlook.com accounts, and many Microsoft 365 tenants block it too. It may not work; ask your IT or use another mailbox.',
             null],
-        '/\b(yahoo\.\w+|ymail\.com|aol\.com)\b/' => ['Yahoo / AOL',
+        '/\b(?:' . PublicProviders::YAHOO . ')' . PublicProviders::ENDING . '\b/' => ['Yahoo / AOL',
             'Use an app password: Account security → Generate app password.',
             'https://login.yahoo.com/account/security'],
-        '/\b(gmx\.\w+|web\.de)\b/' => ['GMX / WEB.DE',
+        '/\b(?:' . PublicProviders::GMX . PublicProviders::ENDING . '|web\.de)\b/' => ['GMX / WEB.DE',
             'First switch on "POP3/IMAP access" in the webmail settings (E-Mail → Settings → POP3 & IMAP), otherwise sign-in fails.',
             null],
     ];

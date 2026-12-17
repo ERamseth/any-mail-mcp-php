@@ -13,12 +13,15 @@ use DOMXPath;
  *
  * Hidden instructions ("prompt injection") usually hide where a reader cannot see them:
  *  - in the plain-text version, which mail apps don't show when there is an HTML version,
- *  - in HTML that is invisible (display:none, font-size 0, white on white, off-screen, …),
+ *  - in HTML that is invisible (display:none, font-size 0, white on white, off-screen, …), by style attributes or <style> rules,
  *  - in invisible Unicode characters (zero-width, bidi controls, Unicode "tag" characters).
  * This class removes those and reports what it removed, so the AI can tell the user.
  */
 final class Visible
 {
+    /** Text of at most this size (in pixels) cannot be read. */
+    public const TINY = 2.7;
+
     /** Zero-width and formatting characters, bidi controls and Unicode tag characters (invisible ASCII smuggling). */
     private const INVISIBLE = '/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{FEFF}\x{00AD}\x{180E}\x{E0000}-\x{E007F}]/u';
 
@@ -31,9 +34,12 @@ final class Visible
     {
         $warnings = [];
         if ($html !== '') {
-            [$visible, $hiddenChars] = self::fromHtml($html);
+            [$visible, $hiddenChars, $unsure] = self::fromHtml($html);
             if ($hiddenChars >= 20) {
                 $warnings[] = sprintf('%d characters of invisible text were removed from this e-mail (hidden with styles). Newsletters use this for preview text, but it is also used to hide instructions for AI.', $hiddenChars);
+            }
+            if ($unsure) {
+                $warnings[] = 'This e-mail has style rules that could not be checked. Some of the text given here may be hidden from the reader.';
             }
             if ($text !== '' && self::extraWords($text, $visible) >= 15) {
                 $warnings[] = 'The plain-text version of this e-mail contains text that is not shown to the reader. Only the visible version is given here.';
@@ -73,37 +79,100 @@ final class Visible
     }
 
     /**
-     * Visible text of an HTML body and how many characters were hidden.
-     * @return array{0: string, 1: int}
+     * Visible text of an HTML body, how many characters were hidden, and whether there may be more hidden text
+     * (style rules that could not be worked out).
+     * @return array{0: string, 1: int, 2: bool}
      */
     public static function fromHtml(string $html): array
     {
         if (!class_exists(DOMDocument::class)) {
-            return [Mime::htmlToText($html), 0];
+            return [Mime::htmlToText($html), 0, false];
         }
         $doc = new DOMDocument();
         $prev = libxml_use_internal_errors(true);
         $ok = $doc->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOWARNING | LIBXML_NOERROR | LIBXML_COMPACT);
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
-        if (!$ok) {
-            return [Mime::htmlToText($html), 0];
+        if (!$ok || $doc->documentElement === null) {
+            return [Mime::htmlToText($html), 0, false];
         }
-        $hidden = 0;
+        $styles = new Styles($doc);
         $xp = new DOMXPath($doc);
         foreach (iterator_to_array($xp->query('//head|//script|//style|//template|//title|//comment()') ?: []) as $n) {
             $n->parentNode?->removeChild($n);
         }
-        foreach (iterator_to_array($xp->query('//body//*') ?: []) as $el) {
-            if (!self::attached($el) || !self::isHidden($el)) {
-                continue; // visible, or inside an element that was removed already
-            }
-            $hidden += mb_strlen(trim(preg_replace('/\s+/u', ' ', $el->textContent) ?? ''));
-            $el->parentNode->removeChild($el);
+        $hidden = 0;
+        self::removeHidden($doc->documentElement, $styles, ['size' => 16.0, 'hidden' => false, 'color' => 'other', 'background' => null], $hidden);
+        [$maybe, $unsure] = $styles->unresolved();
+        foreach ($maybe as $el) {
+            $unsure = $unsure || (self::attached($el) && self::length($el->textContent) >= 20);
+        }
+        if ($doc->documentElement === null) {
+            return ['', $hidden, $unsure];
         }
         $body = $doc->getElementsByTagName('body')->item(0);
         $clean = $body !== null ? $doc->saveHTML($body) : $doc->saveHTML();
-        return [Mime::htmlToText((string) $clean), $hidden];
+        return [Mime::htmlToText((string) $clean), $hidden, $unsure];
+    }
+
+    /**
+     * Removes what cannot be seen from an element. Some styles hide an element with all it contains; size, visibility and
+     * color are only handed down, and an element inside may set them again (newsletters do: font-size:0 around, 13px inside).
+     * @param array{size: float, hidden: bool, color: string, background: ?string} $in handed down from the parent element
+     */
+    private static function removeHidden(DOMElement $el, Styles $styles, array $in, int &$hidden): void
+    {
+        $css = $styles->of($el);
+        if (self::hidesAll($css) || ($el->hasAttribute('hidden') && !isset($css['display']))) {
+            $hidden += self::length($el->textContent);
+            $el->parentNode?->removeChild($el);
+            return;
+        }
+        $in['size'] = Styles::px($css['font-size'] ?? 'inherit', $in['size']) ?? $in['size'];
+        $in['hidden'] = match ($css['visibility'] ?? 'inherit') {
+            'hidden', 'collapse' => true,
+            'visible', 'initial' => false,
+            default => $in['hidden'],
+        };
+        $color = $css['color'] ?? strtolower($el->nodeName === 'font' ? trim($el->getAttribute('color')) : '');
+        if ($color === '' && $el->nodeName === 'a' && $el->hasAttribute('href')) {
+            $color = 'blue'; // links have their own color
+        }
+        if (!in_array($color, ['', 'inherit', 'unset', 'currentcolor'], true)) {
+            $in['color'] = Styles::color($color);
+        }
+        $background = Styles::color($css['background-color'] ?? (strtolower(trim($el->getAttribute('bgcolor'))) ?: 'transparent'));
+        if ($el->hasAttribute('background') || !in_array($css['background-image'] ?? 'none', ['none', 'initial', 'inherit', 'unset'], true)) {
+            $background = 'other';
+        }
+        $in['background'] = $background !== 'clear' ? $background : $in['background'];
+
+        $invisible = $in['hidden'] || $in['size'] <= self::TINY || $in['color'] === 'clear'
+            || ($in['color'] === 'white' && $in['background'] !== 'other'); // mail is shown on white unless it says otherwise
+        foreach (iterator_to_array($el->childNodes) as $child) {
+            if ($child instanceof DOMElement) {
+                self::removeHidden($child, $styles, $in, $hidden);
+            } elseif ($invisible && trim((string) $child->nodeValue) !== '') {
+                $hidden += self::length((string) $child->nodeValue);
+                $el->removeChild($child);
+            }
+        }
+    }
+
+    /** Whether these styles hide an element including everything in it. @param array<string, string> $css see Styles::of() */
+    public static function hidesAll(array $css): bool
+    {
+        $zero = fn (string $k) => preg_match('/^0*\.?0*(px|pt|em|rem|%)?$/D', $css[$k] ?? 'auto') === 1;
+        $away = fn (string $k) => preg_match('/^-\d{3,}/', $css[$k] ?? '') === 1;
+        return ($css['display'] ?? '') === 'none'
+            || ($css['mso-hide'] ?? '') === 'all'
+            || preg_match('/^[\d.]+$/D', $css['opacity'] ?? '') && (float) $css['opacity'] < 0.1
+            || preg_match('/^[\d.]+%$/D', $css['opacity'] ?? '') && (float) $css['opacity'] < 10
+            || in_array($css['overflow'] ?? '', ['hidden', 'clip'], true) && ($zero('height') || $zero('max-height') || $zero('width') || $zero('max-width'))
+            || $away('text-indent') || $away('left') || $away('top') || $away('margin-left')
+            || preg_match('/^rect\(\s*0/', $css['clip'] ?? '')
+            || preg_match('/^(inset\(\s*(100|[5-9]\d)%|circle\(\s*0)/', $css['clip-path'] ?? '')
+            || preg_match('/\bscale[xy]?\(\s*0(\.0+)?\s*[,)]|\btranslate[xy]?\([^)]*-\d{4,}px/', $css['transform'] ?? '');
     }
 
     private static function attached(DOMNode $n): bool
@@ -114,44 +183,10 @@ final class Visible
         return $n instanceof DOMDocument;
     }
 
-    private static function isHidden(DOMElement $el): bool
+    /** Characters of a text as a reader would count them: line breaks and indentation in the HTML do not. */
+    private static function length(string $s): int
     {
-        if ($el->hasAttribute('hidden')) {
-            return true;
-        }
-        $style = strtolower(preg_replace('/\s+/', '', $el->getAttribute('style')) ?? '');
-        if ($style === '') {
-            return false;
-        }
-        if (preg_match('/(^|;)(display:none|visibility:hidden|mso-hide:all|clip:rect\(0)/', $style)
-            || preg_match('/(^|;)opacity:0?(\.0\d*)?(;|$|!)/', $style)
-            || preg_match('/(^|;)(max-)?(height|width):0(px|pt|em|%)?(;|$|!)/', $style) && str_contains($style, 'overflow:hidden')
-            || preg_match('/(^|;)(text-indent|left|top|margin-left):-\d{3,}/', $style)) {
-            return true;
-        }
-        if (preg_match('/(^|;)font-size:(\d*\.?\d+)(px|pt|em|rem|%)?/', $style, $m)) {
-            $size = (float) $m[2];
-            $unit = $m[3] ?? 'px';
-            if ($size == 0 || (in_array($unit, ['px', 'pt', ''], true) && $size <= 2) || (in_array($unit, ['em', 'rem'], true) && $size <= 0.15) || ($unit === '%' && $size <= 15)) {
-                return true;
-            }
-        }
-        // White text where nothing sets a background: invisible on the usual white mail background.
-        if (preg_match('/(^|;)color:(#fff\b|#ffffff\b|white\b|rgb\(255,255,255\))/', $style) && !self::hasBackground($el)) {
-            return true;
-        }
-        return false;
-    }
-
-    private static function hasBackground(DOMElement $el): bool
-    {
-        for ($n = $el; $n instanceof DOMElement; $n = $n->parentNode) {
-            if ($n->hasAttribute('bgcolor') || $n->hasAttribute('background')
-                || preg_match('/background(-color|-image)?:/i', $n->getAttribute('style'))) {
-                return true;
-            }
-        }
-        return false;
+        return mb_strlen(trim(preg_replace('/\s+/u', ' ', $s) ?? ''));
     }
 
     /** Number of distinct words (4+ letters) in $text that never appear in $visible. */

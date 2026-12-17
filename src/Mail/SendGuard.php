@@ -19,14 +19,8 @@ final class SendGuard
 {
     public const MODES = ['new', 'always', 'never'];
 
-    /** Public mail providers: sharing one of these domains does not make someone a colleague. */
-    private const PUBLIC_DOMAINS = [
-        'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'ymail.com',
-        'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'pm.me', 'mail.com', 'zoho.com',
-        'fastmail.com', 'hey.com', 'gmx.de', 'gmx.net', 'gmx.at', 'gmx.ch', 'gmx.com', 'web.de', 't-online.de',
-        'freenet.de', 'posteo.de', 'mailbox.org', 'bluewin.ch', 'hispeed.ch', 'orange.fr', 'free.fr', 'laposte.net',
-        'libero.it', 'yandex.ru', 'yandex.com', 'mail.ru', 'qq.com', '163.com', '126.com', 'naver.com',
-    ];
+    /** Characters of an e-mail shown for approval at most; more is announced in a warning. */
+    private const MAX_PREVIEW = 200_000;
 
     /** account => timestamp of the hourly-limit slot this request reserved in check() */
     private array $reserved = [];
@@ -121,6 +115,7 @@ final class SendGuard
     /** Puts an e-mail into the approval queue; returns the tool result for the AI. */
     public function holdMessage(array $acc, string $stored, array $recipients, array $new, string $reason, ?array $draft): array
     {
+        Memory::raise(strlen($stored) * 8 + 64_000_000); // parsed, encoded and stored: several copies at once
         $summary = self::summarize($stored);
         $id = $this->queue($acc, 'send', $reason, ['summary' => $summary,
             // Base64: a stored draft may be 8-bit text in another charset, which JSON cannot hold.
@@ -128,10 +123,14 @@ final class SendGuard
         return $this->pending($acc, $id, $reason) + ['to' => $summary['to'], 'subject' => $summary['subject']];
     }
 
-    /** Puts a tool call (bulk move, bulk or permanent delete) into the approval queue. */
-    public function holdTool(array $acc, string $tool, array $args, string $reason, string $description): array
+    /**
+     * Puts a tool call (bulk move, bulk or permanent delete) into the approval queue.
+     * @param list<array{from: string, subject: string, date: string}> $messages the messages it is about, for the person who decides
+     */
+    public function holdTool(array $acc, string $tool, array $args, string $reason, string $description, array $messages): array
     {
-        $id = $this->queue($acc, 'tool', $reason, ['tool' => $tool, 'args' => $args, 'summary' => ['description' => $description]]);
+        $id = $this->queue($acc, 'tool', $reason, ['tool' => $tool, 'args' => $args,
+            'summary' => ['description' => $description, 'messages' => $messages]]);
         return $this->pending($acc, $id, $reason);
     }
 
@@ -185,7 +184,7 @@ final class SendGuard
             return false;
         }
         $domain = Mime::domain($address);
-        if ($domain !== '' && $domain === Mime::domain($acc['email']) && !in_array($domain, self::PUBLIC_DOMAINS, true)) {
+        if ($domain !== '' && $domain === Mime::domain($acc['email']) && !PublicProviders::has($domain)) {
             return true; // colleagues on the same (company) domain
         }
         foreach ($acc['safety']['trusted'] as $t) {
@@ -237,12 +236,15 @@ final class SendGuard
                 $out[$k] = Mime::headerAddresses($m->getHeader($k));
             }
             $out['subject'] = (string) $m->getSubject();
-            $text = (string) $m->getTextContent();
-            $html = (string) $m->getHtmlContent();
+            $body = BodyText::ofMessage($m);
             // Show what the recipient will see, and warn if the e-mail carries text they won't see (a way to smuggle data out).
-            $v = Visible::body($text, $html);
-            $out['text'] = mb_substr($v['text'], 0, 20000);
+            $v = Visible::body($body['text'], $body['html']);
+            $out['text'] = mb_substr($v['text'], 0, self::MAX_PREVIEW);
             $out['warnings'] = $v['warnings'];
+            $more = mb_strlen($v['text']) - self::MAX_PREVIEW;
+            if ($more > 0) {
+                $out['warnings'][] = 'This e-mail is longer than what is shown here: ' . number_format($more) . ' more characters follow at the end.';
+            }
             foreach ($m->getAllAttachmentParts() as $p) {
                 $out['attachments'][] = ['name' => (string) ($p->getFilename() ?? 'attachment'), 'size' => strlen((string) $p->getContent())];
             }

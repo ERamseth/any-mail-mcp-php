@@ -358,4 +358,19 @@ final class SafetyTest extends TestCase
         $this->assertSame(3, $this->approved()->call($item['tool'], $item['args'])['moved_to_trash']);
         $this->assertCount(1, (new Approvals($this->dir))->list(), 'the permanent deletion still waits');
     }
+
+    public function testHeldDeletionNamesTheMessages(): void
+    {
+        $uid = TestEnv::append('alice', 'INBOX', "From: Boss <boss@corp.test>\r\nTo: alice@example.test\r\nSubject: Signed contract\r\n"
+            . "Date: Thu, 17 Dec 2026 10:00:00 +0000\r\n\r\nx");
+        $r = $this->ai()->call('delete_messages', ['account' => self::A, 'uid' => $uid, 'permanent' => true]);
+        $this->assertTrue($r['pending_approval']);
+        $m = (new Approvals($this->dir))->list()[0]['summary']['messages'];
+        $this->assertSame([['Boss <boss@corp.test>', 'Signed contract']], array_map(fn ($x) => [$x['from'], $x['subject']], $m));
+        $this->assertStringContainsString('2026', $m[0]['date']);
+
+        $this->expectException(UserError::class);
+        $this->expectExceptionMessage('not found');
+        $this->ai()->call('delete_messages', ['account' => self::A, 'uids' => [$uid, $uid + 1000], 'permanent' => true]);
+    }
 }

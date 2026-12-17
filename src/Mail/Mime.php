@@ -148,6 +148,7 @@ final class Mime
     public static function address(string $s): string
     {
         $s = trim($s);
+        $s = preg_replace('/^"(?:[^"\\\\]|\\\\.)*"\s*(?=<)/s', '', $s) ?? $s; // a quoted name may contain anything
         if (preg_match('/^[^<>]*<([^<>]+)>\s*$/', $s, $m)) {
             $s = trim($m[1]);
         }
@@ -157,14 +158,23 @@ final class Mime
         return $s;
     }
 
-    /** "a@x.ch, B <b@y.ch>" or a list → unique plain addresses. */
+    /**
+     * "a@x.ch, B <b@y.ch>" or a list → unique plain addresses. A name in double quotes may contain commas;
+     * without quotes it is not clear what belongs together, and that is an error rather than a guess.
+     */
     public static function addressList(mixed $v, string $field): array
     {
         if ($v === null || $v === '' || $v === []) {
             return [];
         }
         if (is_string($v)) {
-            $v = preg_split('/[,;]/', $v);
+            preg_match_all('/(?:"(?:[^"\\\\]|\\\\.)*+"|"|[^,;"])+/s', $v, $m);
+            $v = $m[0];
+            foreach ($v as $x) {
+                if (count($v) > 1 && trim($x) !== '' && !str_contains($x, '@')) {
+                    throw new UserError('Invalid e-mail address: ' . trim($x) . '. Put a name that contains a comma in double quotes: "Doe, Jane" <jane@example.com>');
+                }
+            }
         }
         if (!is_array($v)) {
             throw new UserError($field . ' must be a comma-separated string');
@@ -182,6 +192,16 @@ final class Mime
     public static function headerAddresses(?IHeader $h): array
     {
         return $h instanceof AddressHeader ? array_map(fn ($a) => $a->getEmail(), $h->getAddresses()) : [];
+    }
+
+    /** "Name <address>" to show and to use in to/cc/bcc again: the name is quoted if it could be taken for another address. */
+    public static function display(string $name, string $email): string
+    {
+        $name = trim($name);
+        if ($name === '' || strcasecmp($name, $email) === 0) {
+            return $email;
+        }
+        return (preg_match('/[,;:<>"@\\\\()]/', $name) ? '"' . addcslashes($name, '"\\') . '"' : $name) . ' <' . $email . '>';
     }
 
     /** Plain text as HTML: escaped, line breaks kept. */
@@ -339,8 +359,8 @@ final class Mime
     public static function htmlToText(string $html): string
     {
         $t = preg_replace(
-            ['~<(script|style|head)\b.*?</\1>~is', '~<br\s*/?>~i', '~</(p|div|h[1-6]|tr|table|blockquote)>~i', '~</li>~i', '~<li\b[^>]*>~i'],
-            ['', "\n", "\n\n", "\n", '- '],
+            ['~<(script|style|head)\b.*?</\1>~is', '~<br\s*/?>~i', '~</(p|div|h[1-6]|tr|table|blockquote)>~i', '~</li>~i', '~<li\b[^>]*>~i', '~</t[dh]>~i'],
+            ['', "\n", "\n\n", "\n", '- ', "\t"],
             $html,
         ) ?? $html;
         $t = html_entity_decode(strip_tags($t), ENT_QUOTES | ENT_HTML5, 'UTF-8');

@@ -37,17 +37,19 @@ final class Invite
                 $done = true;
                 continue;
             }
-            if (!preg_match('/^([A-Z0-9-]+)((?:;[^:]*)?):(.*)$/s', $l, $m)) {
+            // A quoted parameter value may contain the colon that ends the parameters otherwise.
+            if (!preg_match('/^([A-Z0-9-]+)((?:;(?:"[^"]*"|[^:])*)?):(.*)$/s', $l, $m)) {
                 continue;
             }
             [, $k, $params, $v] = $m;
             if ($ev !== null && !$done) {
                 if ($k === 'ATTENDEE') {
-                    preg_match('/PARTSTAT=([A-Z-]+)/i', $params, $ps);
-                    preg_match('/CN="?([^";:]+)"?/i', $params, $cn);
-                    $ev['attendees'][] = ['email' => preg_replace('/^mailto:/i', '', $v), 'name' => $cn[1] ?? null,
-                        'status' => strtoupper($ps[1] ?? 'NEEDS-ACTION')];
+                    $ev['attendees'][] = ['email' => preg_replace('/^mailto:/i', '', $v), 'name' => self::param($params, 'CN'),
+                        'status' => strtoupper(self::param($params, 'PARTSTAT') ?? 'NEEDS-ACTION')];
                     continue;
+                }
+                if ($k === 'DTSTART' || $k === 'DTEND') {
+                    $ev['zones'][$k] ??= self::param($params, 'TZID') ?? (preg_match('/\dZ$/D', $v) ? 'UTC' : '');
                 }
                 $ev['raw'][$k] ??= $l;
                 $ev[$k] ??= $v;
@@ -65,6 +67,7 @@ final class Invite
             'summary' => $unesc($ev['SUMMARY'] ?? ''),
             'start' => $ev['DTSTART'] ?? null,
             'end' => $ev['DTEND'] ?? null,
+            ...array_filter(['start_timezone' => $ev['zones']['DTSTART'] ?? '', 'end_timezone' => $ev['zones']['DTEND'] ?? ''], fn ($z) => $z !== ''),
             'location' => $unesc($ev['LOCATION'] ?? ''),
             'organizer' => preg_replace('/^mailto:/i', '', (string) ($ev['ORGANIZER'] ?? '')),
             'sequence' => (int) ($ev['SEQUENCE'] ?? 0),
@@ -72,6 +75,19 @@ final class Invite
             '_raw' => $ev['raw'],
             '_tz' => $tz,
         ];
+    }
+
+    /** Value of a property parameter, e.g. TZID; null if it is not there. */
+    private static function param(string $params, string $name): ?string
+    {
+        // Step over whole parameters, so that text inside quotes is never taken for one.
+        preg_match_all('/;([A-Z0-9-]+)=("[^"]*"|[^;"]*)/i', $params, $m, PREG_SET_ORDER);
+        foreach ($m as [, $k, $v]) {
+            if (strcasecmp($k, $name) === 0 && trim($v, '"') !== '') {
+                return trim($v, '"');
+            }
+        }
+        return null;
     }
 
     public static function public(array $i): array

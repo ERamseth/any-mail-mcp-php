@@ -169,4 +169,44 @@ final class TeamFlowTest extends TestCase
         $r = json_decode($this->rpc($token, 'tools/call', ['name' => $name, 'arguments' => (object) $args])[2], true);
         return $r['result']['content'][0]['text'];
     }
+
+    public function testPersonalSignatureFollowsItsText(): void
+    {
+        $this->http('POST', '/admin/login', ['login' => 'admin', 'password' => 'correct horse battery']);
+        putenv('ANY_MAIL_MCP_DATA=' . $this->dataDir);
+        Config::load(dirname(__DIR__, 2))->updateAccount('bob@example.test',
+            fn (array $raw) => ['signature' => ['text' => 'Team', 'images' => ['logo' => 'logo.png']]] + $raw);
+        $page = '/admin/signature?email=bob%40example.test';
+        $save = function (array $form) use ($page): array {
+            [, , $html] = $this->http('GET', $page);
+            $this->http('POST', $page, ['csrf' => self::csrf($html), 'action' => 'personal'] + $form);
+            return (new Users(Config::load(dirname(__DIR__, 2))))->get('admin')['signatures']['bob@example.test'] ?? [];
+        };
+        $first = $save(['text' => "Ann\r\nSales", 'with_logo' => '1', 'html' => '']);
+        $this->assertStringContainsString('cid:logo', $first['html']);
+        // The form sends the HTML back as it was shown, with the line ends browsers use.
+        $shown = str_replace("\n", "\r\n", $first['html']);
+        $second = $save(['text' => 'Ann Miller', 'with_logo' => '1', 'html' => $shown]);
+        $this->assertStringContainsString('Ann Miller', $second['html']);
+        $this->assertStringNotContainsString('Sales', $second['html']);
+        $this->assertNull($save(['text' => 'Ann Miller', 'html' => $second['html']])['html'], 'without the logo, text is enough');
+        $this->assertSame('<b>Own</b>', $save(['text' => 'Ann Miller', 'html' => '<b>Own</b>'])['html']);
+        $this->assertSame('<b>Own</b>', $save(['text' => 'Ann', 'html' => '<b>Own</b>'])['html'], 'HTML written by the person stays');
+    }
+
+    public function testSessionCookieIsRenewedWithTheSession(): void
+    {
+        $this->http('POST', '/admin/login', ['login' => 'admin', 'password' => 'correct horse battery']);
+        $this->assertArrayNotHasKey('set-cookie', $this->http('GET', '/admin')[1], 'not on every page');
+        (new \AnyMailMcp\FileStore($this->dataDir . '/admin.php'))->transaction(function (array &$d): void {
+            foreach ($d['sessions'] as &$s) {
+                $s['exp'] -= 3600; // an hour later
+            }
+        });
+        [$status, $h] = $this->http('GET', '/admin');
+        $this->assertSame(200, $status);
+        $this->assertMatchesRegularExpression('/expires=([^;]+)/i', $h['set-cookie'] ?? '');
+        preg_match('/expires=([^;]+)/i', $h['set-cookie'], $m);
+        $this->assertGreaterThan(time() + 7 * 3600, strtotime($m[1]));
+    }
 }

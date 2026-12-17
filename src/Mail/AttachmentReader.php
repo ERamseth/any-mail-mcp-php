@@ -6,6 +6,7 @@ namespace AnyMailMcp\Mail;
 use AnyMailMcp\UserError;
 use DOMDocument;
 use DOMXPath;
+use Smalot\PdfParser\Config as PdfConfig;
 use Smalot\PdfParser\Parser as PdfParser;
 use Throwable;
 use ZipArchive;
@@ -58,7 +59,7 @@ final class AttachmentReader
                     $head .= $h . ': ' . Mime::decodeHeader($value) . "\n";
                 }
             }
-            $v = Visible::body((string) $m->getTextContent(), (string) $m->getHtmlContent());
+            $v = Visible::body(...array_values(BodyText::ofMessage($m)));
         } catch (Throwable) {
             return ['text_status' => 'eml_parse_failed'];
         }
@@ -85,7 +86,12 @@ final class AttachmentReader
             return ['text_status' => 'pdf_parser_missing'];
         }
         try {
-            $text = (new PdfParser())->parseContent($data)->getText();
+            // Scans are many large pictures: only the text is needed, and running out of memory cannot be caught.
+            Memory::raise(strlen($data) * 6 + 384_000_000);
+            $config = new PdfConfig();
+            $config->setRetainImageContent(false);
+            $config->setDecodeMemoryLimit(64_000_000);
+            $text = (new PdfParser([], $config))->parseContent($data)->getText();
         } catch (Throwable) {
             return ['text_status' => 'pdf_parse_failed', 'hint' => 'PDF may be encrypted, damaged or unsupported'];
         }
@@ -131,11 +137,11 @@ final class AttachmentReader
                 }
                 return new DOMXPath($d);
             };
-            // All text runs (<t>) below a node, joined.
+            // All text runs (<t>) below a node, joined, with the tabs and line breaks between them.
             $texts = function (DOMXPath $x, \DOMNode $node): string {
                 $s = '';
-                foreach ($x->query('.//*[local-name()="t"]', $node) as $t) {
-                    $s .= $t->textContent;
+                foreach ($x->query('.//*[local-name()="t"] | .//*[local-name()="r"]/*[local-name()="tab" or local-name()="br" or local-name()="cr" or local-name()="noBreakHyphen"]', $node) as $t) {
+                    $s .= match ($t->localName) { 't' => $t->textContent, 'tab' => "\t", 'noBreakHyphen' => '-', default => "\n" };
                 }
                 return $s;
             };
@@ -213,7 +219,7 @@ final class AttachmentReader
         if ($w * $h > 50_000_000) {
             throw new UserError('Image too large to process (over 50 megapixels)');
         }
-        self::raiseMemory((int) ($w * $h * 5) + 64_000_000);
+        Memory::raise((int) ($w * $h * 5) + 64_000_000);
         $src = @imagecreatefromstring($data);
         if ($src === false) {
             throw new UserError('Image could not be decoded');
@@ -256,17 +262,5 @@ final class AttachmentReader
         return ['image_mime' => $outMime, 'width' => imagesx($dst), 'height' => imagesy($dst),
             'original_width' => $w, 'original_height' => $h, 'original_bytes' => strlen($data), 'resized' => true,
             'image_data' => base64_encode($out)];
-    }
-
-    private static function raiseMemory(int $need): void
-    {
-        $lim = (string) ini_get('memory_limit');
-        if ($lim === '-1') {
-            return;
-        }
-        $bytes = (int) $lim * match (strtoupper(substr($lim, -1))) { 'G' => 1 << 30, 'M' => 1 << 20, 'K' => 1 << 10, default => 1 };
-        if ($bytes < $need) {
-            @ini_set('memory_limit', (string) $need);
-        }
     }
 }
