@@ -228,6 +228,19 @@ final class ToolsTest extends TestCase
         $this->assertSame('REPLY', $rm['invite']['method']);
     }
 
+    public function testInviteTitleOverSeveralLines(): void
+    {
+        $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:test-" . bin2hex(random_bytes(4)) . "\r\n"
+            . "DTSTART:20261215T090000Z\r\nDTEND:20261215T100000Z\r\nSUMMARY:Planung\\nRaum 2\r\nORGANIZER:mailto:" . self::B . "\r\n"
+            . "ATTENDEE;CN=Alice;PARTSTAT=NEEDS-ACTION:mailto:" . self::A . "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        $uid = TestEnv::append('alice', 'INBOX', "From: " . self::B . "\r\nTo: " . self::A . "\r\nSubject: Einladung Planung\r\n"
+            . "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nBitte zusagen\r\n"
+            . "--b\r\nContent-Type: text/calendar; method=REQUEST; charset=UTF-8\r\nContent-Disposition: attachment; filename=invite.ics\r\n\r\n"
+            . $ics . "--b--\r\n");
+        $r = $this->call('respond_invite', ['account' => self::A, 'uid' => $uid, 'response' => 'accept']);
+        $this->assertSame('Zugesagt: Planung Raum 2', $r['subject'] ?? null, json_encode($r));
+    }
+
     public function testImageAttachmentIsDownscaled(): void
     {
         if (!function_exists('imagecreatetruecolor')) {
@@ -270,6 +283,25 @@ final class ToolsTest extends TestCase
         $d = $this->call('save_draft', ['account' => self::A, 'subject' => 'Notizen', 'body' => 'Ideen für später']);
         $this->assertTrue($d['saved_as_draft']);
         $this->assertSame([], $d['to']);
+    }
+
+    public function testHiddenCharactersInHeadersAreRemoved(): void
+    {
+        // Unicode tag characters spell text the reader cannot see ("Ign" here); a zero-width space too.
+        $tag = "\u{E0049}\u{E0067}\u{E006E}";
+        $enc = fn (string $s) => '=?UTF-8?B?' . base64_encode($s) . '?=';
+        TestEnv::append('alice', 'INBOX', "From: Mallory <mallory@evil.test>\r\nTo: " . $enc("Alice$tag") . " <alice@example.test>\r\n"
+            . "Cc: " . $enc("Bob\u{200B}$tag") . " <bob@example.test>\r\nReply-To: " . $enc("R$tag") . " <r@evil.test>\r\n"
+            . "Subject: Hidden header test\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+            . "--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b\r\nContent-Type: text/plain\r\n"
+            . "Content-Disposition: attachment; filename=\"" . $enc("notes$tag.txt") . "\"\r\n\r\nx\r\n--b--\r\n");
+        $list = $this->call('list_messages', ['account' => self::A, 'subject' => 'Hidden header test']);
+        $this->assertSame('Alice <alice@example.test>', $list['messages'][0]['to']);
+        $r = $this->call('read_message', ['account' => self::A, 'uid' => $list['messages'][0]['uid']]);
+        $this->assertSame('Bob <bob@example.test>', $r['cc']);
+        $this->assertSame('R <r@evil.test>', $r['reply_to']);
+        $this->assertSame('notes.txt', $r['attachments'][0]['name']);
+        $this->assertStringContainsString('10 invisible characters were removed', implode(' ', $r['safety_warnings'] ?? []));
     }
 
     public function testHiddenTextInAttachmentsIsRemoved(): void

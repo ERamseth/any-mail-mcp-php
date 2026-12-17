@@ -70,6 +70,72 @@ final class SecurityTest extends TestCase
         $this->assertCount(200, $ids);
     }
 
+    public function testRedirectHostCannotBeDisguised(): void
+    {
+        $oauth = OAuth::forConfig($this->cfg);
+        foreach (['https://claude.ai/api/mcp/auth_callback', 'https://chatgpt.com/connector_platform_oauth_redirect',
+            'http://localhost:6274/oauth/callback', 'http://127.0.0.1:33418/', 'https://claude.ai?x=1'] as $ok) {
+            $this->assertTrue($oauth->redirectAllowed($ok), $ok);
+        }
+        foreach (['https://evil.com\\@claude.ai/cb', 'http://evil.com\\@localhost/', 'https://evil.com\\.claude.ai/',
+            'https://user@claude.ai/cb', 'https://evil.com#@claude.ai/', 'https://claude.ai /cb', "https://claude.ai\t/cb",
+            'https://evil.com%2f@claude.ai/', 'https://evil.com/claude.ai', 'http://claude.ai/cb'] as $bad) {
+            $this->assertFalse($oauth->redirectAllowed($bad), $bad);
+        }
+    }
+
+    public function testSavingDoesNotUndoWhatAnotherRequestSaved(): void
+    {
+        $slow = Config::load(dirname(__DIR__, 2));   // e.g. a mailbox save waiting on its connection test
+        $other = Config::load(dirname(__DIR__, 2));
+        $ben = (new Users($other))->idByLogin('ben@example.test');
+        (new Users($other))->remove($ben);
+        $other->set('api_tokens', ['h1' => ['name' => 'x', 'created' => 1, 'user' => 'admin']]);
+        $other->save();
+
+        $slow->updateAccount('alice@example.test', fn (array $raw) => ['name' => 'Alice Renamed'] + $raw);
+        (new Users($slow))->setMailboxUsers('bob@example.test', []);
+
+        $now = Config::load(dirname(__DIR__, 2));
+        $this->assertNull((new Users($now))->idByLogin('ben@example.test'), 'the removed person stays removed');
+        $this->assertArrayHasKey('h1', $now->get('api_tokens'));
+        $this->assertSame('Alice Renamed', $now->accounts()['alice@example.test']['name']);
+        $this->assertArrayHasKey('bob@example.test', $now->accounts());
+    }
+
+    public function testPasswordChangeEndsAccessTokens(): void
+    {
+        $ben = (new Users($this->cfg))->idByLogin('ben@example.test');
+        $bens = OAuth::createApiToken($this->cfg, 'laptop', $ben);
+        $admins = OAuth::createApiToken($this->cfg, 'ci', 'admin');
+        $oauth = OAuth::forConfig($this->cfg);
+        $this->assertNotNull($oauth->authenticate($bens));
+        $oauth->revokeUser($ben); // what every password change and reset does (Ui::signOutEverywhere, bin/amm set-password)
+        $fresh = OAuth::forConfig(Config::load(dirname(__DIR__, 2)));
+        $this->assertNull($fresh->authenticate($bens));
+        $this->assertNotNull($fresh->authenticate($admins), 'other people keep theirs');
+    }
+
+    public function testPersonWithAnAllDigitIdCanSignIn(): void
+    {
+        [$id] = (new Users($this->cfg))->create('New', 'new@example.test', 'user', [], 'a long password here');
+        $this->assertDoesNotMatchRegularExpression('/^\d+$/', $id, 'new ids are never all digits');
+
+        // Older installations may have one: PHP turns such array keys into ints.
+        $users = $this->cfg->get('users');
+        $users['123456789012'] = ['name' => 'Digits', 'login' => 'digits@example.test', 'role' => 'admin',
+            'password_hash' => password_hash('digits long password', PASSWORD_DEFAULT), 'mailboxes' => ['alice@example.test']];
+        $this->cfg->set('users', $users);
+        $this->cfg->save();
+        $u = new Users(Config::load(dirname(__DIR__, 2)));
+        $this->assertSame('123456789012', $u->verify('digits@example.test', 'digits long password'));
+        $this->assertSame('123456789012', $u->idByLogin('digits@example.test'));
+        $this->assertContains('123456789012', $u->usersOf('alice@example.test'));
+        $this->assertFalse($u->isLastAdmin('123456789012'), 'the legacy admin is an admin too');
+        $u->remove('admin');
+        $this->assertTrue($u->isLastAdmin('123456789012'));
+    }
+
     public function testExpiredApiTokenIsRefused(): void
     {
         $this->cfg->set('api_tokens', [

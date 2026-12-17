@@ -41,7 +41,8 @@ final class FileStore
             $stored = is_file($this->file) ? (string) file_get_contents($this->file) : '';
             $data = self::decode($stored);
             $result = $fn($data);
-            $out = self::GUARD . json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            // Text that is not UTF-8 (from a mail header, say) is stored with replacement characters rather than failing.
+            $out = self::GUARD . json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
             if ($out === $stored || ($stored === '' && $data === [])) {
                 return $result; // read-only access: nothing to write
             }

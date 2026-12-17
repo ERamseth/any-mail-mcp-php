@@ -22,26 +22,33 @@ final class Config
 {
     public const DEFAULT_REDIRECT_HOSTS = ['claude.ai', 'claude.com', 'chatgpt.com', 'localhost', '127.0.0.1'];
 
+    /** @var array the settings as loaded (or last saved), to tell which entries this request changed */
+    private array $base;
+
     private function __construct(
         public readonly string $appDir,
         public readonly string $dataDir,
         private array $data,
     ) {
+        $this->base = $data;
     }
 
     public static function load(string $appDir): self
     {
         $dataDir = self::locateDataDir($appDir);
-        $file = $dataDir . '/config.php';
-        $data = [];
-        if (is_file($file)) {
-            $loaded = (static fn (string $f) => require $f)($file);
-            if (!is_array($loaded)) {
-                throw new RuntimeException('data/config.php does not return an array');
-            }
-            $data = $loaded;
+        return new self($appDir, $dataDir, self::read($dataDir . '/config.php'));
+    }
+
+    private static function read(string $file): array
+    {
+        if (!is_file($file)) {
+            return [];
         }
-        return new self($appDir, $dataDir, $data);
+        $loaded = (static fn (string $f) => require $f)($file);
+        if (!is_array($loaded)) {
+            throw new RuntimeException('data/config.php does not return an array');
+        }
+        return $loaded;
     }
 
     /**
@@ -193,15 +200,65 @@ final class Config
         return array_values(array_filter(array_map('strtolower', (array) $hosts), 'is_string'));
     }
 
+    /**
+     * Saves what this request changed. Another request may have saved in the meantime (an account test
+     * can take a minute), so the file is read again under a lock and only the changed settings are
+     * written into it: for maps such as accounts, users and api_tokens, only the changed entries.
+     */
     public function save(): void
     {
         $this->ensureDataDir();
-        $php = "<?php\n// any-mail-mcp-php configuration. Managed by setup/admin; edit with care.\nreturn "
-            . var_export($this->data, true) . ";\n";
-        self::atomicWrite($this->dataDir . '/config.php', $php);
-        if (function_exists('opcache_invalidate')) {
-            @opcache_invalidate($this->dataDir . '/config.php', true);
+        $file = $this->dataDir . '/config.php';
+        $lock = fopen($file . '.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            throw new RuntimeException('Cannot lock config.php');
         }
+        try {
+            if (function_exists('opcache_invalidate')) {
+                @opcache_invalidate($file, true);
+            }
+            $data = self::merge($this->base, $this->data, self::read($file));
+            $php = "<?php\n// any-mail-mcp-php configuration. Managed by setup/admin; edit with care.\nreturn "
+                . var_export($data, true) . ";\n";
+            self::atomicWrite($file, $php);
+            if (function_exists('opcache_invalidate')) {
+                @opcache_invalidate($file, true);
+            }
+            $this->data = $this->base = $data;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /** Applies the difference between $base and $ours to $current, entry by entry inside maps. */
+    private static function merge(array $base, array $ours, array $current): array
+    {
+        $isMap = fn (mixed $v): bool => is_array($v) && ($v === [] || !array_is_list($v));
+        foreach (array_unique(array_merge(array_keys($base), array_keys($ours))) as $k) {
+            $was = $base[$k] ?? null;
+            $now = $ours[$k] ?? null;
+            if ($now === $was && array_key_exists($k, $ours) === array_key_exists($k, $base)) {
+                continue;
+            }
+            if ($isMap($was) && $isMap($now) && $isMap($current[$k] ?? null)) {
+                foreach (array_unique(array_merge(array_keys($was), array_keys($now))) as $entry) {
+                    if (($now[$entry] ?? null) === ($was[$entry] ?? null) && array_key_exists($entry, $now) === array_key_exists($entry, $was)) {
+                        continue;
+                    }
+                    if (array_key_exists($entry, $now)) {
+                        $current[$k][$entry] = $now[$entry];
+                    } else {
+                        unset($current[$k][$entry]);
+                    }
+                }
+            } elseif (array_key_exists($k, $ours)) {
+                $current[$k] = $now;
+            } else {
+                unset($current[$k]);
+            }
+        }
+        return $current;
     }
 
     public static function atomicWrite(string $file, string $contents): void

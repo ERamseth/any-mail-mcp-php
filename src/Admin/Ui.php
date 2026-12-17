@@ -48,7 +48,7 @@ final class Ui
         }
     }
 
-    /** Signs a person out of every browser session and every connected app. */
+    /** Signs a person out of every browser session and every connected app, and deletes their access tokens. */
     public function signOutEverywhere(string $id): void
     {
         $this->session->endAll($id);

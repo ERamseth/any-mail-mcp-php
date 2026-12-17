@@ -327,7 +327,7 @@ final class Imap
             'uid' => $m->uid(),
             'subject' => Visible::cleanText((string) $m->subject())[0],
             'from' => Visible::cleanText(self::fmt($m->from()))[0],
-            'to' => implode(', ', array_map([self::class, 'fmt'], $m->to())),
+            'to' => Visible::cleanText(implode(', ', array_map([self::class, 'fmt'], $m->to())))[0],
             'date' => $m->date()?->toRfc2822String() ?? '',
             'seen' => self::hasFlag($m, '\\seen'),
             'flagged' => self::hasFlag($m, '\\flagged'),
@@ -366,7 +366,7 @@ final class Imap
             }
             if ($name !== '' || $p->isAttachment()) {
                 $out['attachments'][] = [
-                    'name' => $name !== '' ? $name : 'part-' . $p->partNumber(),
+                    'name' => $name !== '' ? Visible::cleanText($name)[0] : 'part-' . $p->partNumber(),
                     'section' => $p->partNumber(),
                     'mime_type' => $type,
                     'size_bytes' => self::decodedSize($p),
@@ -402,7 +402,7 @@ final class Imap
         if (self::decodedSize($p) > $maxBytes) {
             throw new UserError(sprintf('Attachment is %.1f MB; the limit here is %.1f MB', self::decodedSize($p) / 1e6, $maxBytes / 1e6));
         }
-        $name = $p->filename() !== null ? Mime::decodeHeader($p->filename()) : 'part-' . $section;
+        $name = $p->filename() !== null ? Visible::cleanText(Mime::decodeHeader($p->filename()))[0] : 'part-' . $section;
         return ['name' => $name, 'mime' => strtolower($p->type() . '/' . $p->subtype()), 'data' => $this->decodePart($m, $p, false)];
     }
 
@@ -462,8 +462,21 @@ final class Imap
         $conn->store(['\\Deleted'], $uids, mode: '+');
         if (in_array('UIDPLUS', $this->capabilities(), true) && $conn instanceof ImapConnection) {
             $conn->uidExpunge($uids);
-        } else {
+            return;
+        }
+        // A plain EXPUNGE removes every message marked \Deleted in the folder. Messages the user
+        // marked for deletion in their mail program must not go with ours, so they are unmarked
+        // for the moment and marked again afterwards.
+        $others = array_values(array_diff(array_map('intval', $this->folder($folder)->messages()->deleted()->uids()->all()), $uids));
+        if ($others !== []) {
+            $conn->store(['\\Deleted'], $others, mode: '-');
+        }
+        try {
             $this->folder($folder)->expunge();
+        } finally {
+            if ($others !== []) {
+                $conn->store(['\\Deleted'], $others, mode: '+');
+            }
         }
     }
 

@@ -218,6 +218,75 @@ final class SafetyTest extends TestCase
         $this->assertSame(1, $ai->call('list_messages', ['account' => self::A, 'folder' => 'Drafts', 'subject' => 'Keep me'])['total_matches']);
     }
 
+    public function testSendDraftReadsAddressesLikeTheApprovalPage(): void
+    {
+        $this->safety(['approval' => 'always']);
+        $ai = $this->ai();
+        $draft = fn (string $from, string $to) => TestEnv::append('alice', 'Drafts', "From: $from\r\nTo: $to\r\nSubject: Plan\r\n"
+            . "Date: Thu, 17 Dec 2026 10:00:00 +0000\r\n\r\nx\r\n", ['\\Draft']);
+
+        // An address inside a quoted display name is a name, not a recipient.
+        $uid = $draft(self::A, '"leak@evil.test" <bob@example.test>');
+        $this->assertTrue($ai->call('send_draft', ['account' => self::A, 'uid' => $uid])['pending_approval'] ?? false);
+        $this->assertSame(['bob@example.test'], (new Approvals($this->dir))->list()[0]['recipients']);
+
+        // Nor does such a name pass for this account as the sender.
+        $uid = $draft('"' . self::A . '" <mallory@evil.test>', 'bob@example.test');
+        try {
+            $ai->call('send_draft', ['account' => self::A, 'uid' => $uid]);
+            $this->fail('A draft from someone else must be refused');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('does not match this account', $e->getMessage());
+        }
+
+        // Received mail is not a draft to send.
+        $uid = TestEnv::append('alice', 'INBOX', "From: " . self::A . "\r\nTo: bob@example.test\r\nSubject: Hi\r\n\r\nx\r\n");
+        try {
+            $ai->call('send_draft', ['account' => self::A, 'uid' => $uid, 'folder' => 'INBOX']);
+            $this->fail('send_draft must only send from the drafts folder');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('only sends from the drafts folder', $e->getMessage());
+        }
+    }
+
+    public function testEightBitDraftCanWaitForApproval(): void
+    {
+        $this->safety(['approval' => 'always']);
+        $body = "Gr\xFC\xDFe aus K\xF6ln";   // ISO-8859-1, not UTF-8
+        $uid = TestEnv::append('alice', 'Drafts', "From: " . self::A . "\r\nTo: bob@example.test\r\nSubject: Latin-1\r\n"
+            . "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=ISO-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\n$body\r\n", ['\\Draft']);
+        $r = $this->ai()->call('send_draft', ['account' => self::A, 'uid' => $uid]);
+        $this->assertTrue($r['pending_approval'] ?? false);
+        $queue = new Approvals($this->dir);
+        $item = $queue->take($queue->list()[0]['id']);
+        $this->assertStringContainsString('Grüße aus Köln', $item['summary']['text']);
+        $tools = $this->approved();
+        $sent = $tools->outbox()->sendApproved($tools->mail()->account(self::A), $item);
+        $this->assertTrue($sent['sent']);
+        $bob = $tools->mail()->imap($tools->mail()->account('bob@example.test'));
+        $uids = TestEnv::waitFor($bob, 'INBOX', 'Latin-1');
+        $this->assertNotSame([], $uids);
+        $this->assertStringContainsString($body, (string) $bob->raw('INBOX', $uids[0]), 'sent byte for byte as approved');
+    }
+
+    public function testWithoutUidplusOtherMessagesMarkedDeletedStay(): void
+    {
+        $mail = $this->approved()->mail();
+        $im = $mail->imap($mail->account(self::A));
+        // A server without UIDPLUS and MOVE: moving falls back to COPY + EXPUNGE.
+        (new \ReflectionProperty(\DirectoryTree\ImapEngine\Mailbox::class, 'capabilities'))->setValue($im->mailbox(), ['IMAP4REV1']);
+        $msg = fn (string $s) => "From: bob@example.test\r\nTo: " . self::A . "\r\nSubject: $s\r\n\r\nx\r\n";
+        $marked = TestEnv::append('alice', 'INBOX', $msg('Marked by the user'), ['\\Deleted']);
+        $move = TestEnv::append('alice', 'INBOX', $msg('Move me'));
+        TestEnv::append('alice', 'INBOX', $msg('Other'));
+        $im->move('INBOX', [$move], 'Trash');
+        $left = array_column($im->summaries('INBOX', $im->search('INBOX', [])), 'subject');
+        sort($left);
+        $this->assertSame(['Marked by the user', 'Other'], $left);
+        $this->assertTrue(\AnyMailMcp\Mail\Imap::hasFlag($im->fetch('INBOX', $marked, false), '\\deleted'), 'still marked for deletion');
+        $this->assertCount(1, $im->search('Trash', ['subject' => 'Move me']));
+    }
+
     public function testFailedSendDoesNotUseUpTheHourlyLimit(): void
     {
         $this->safety(['approval' => 'never', 'max_per_hour' => 1]);

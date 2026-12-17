@@ -457,7 +457,7 @@ final class OAuth
         });
     }
 
-    /** Ends every app sign-in of a person (when they are removed). */
+    /** Ends every app sign-in of a person and deletes their access tokens (when they are removed or their password changes). */
     public function revokeUser(string $user): void
     {
         $this->store->transaction(function (array &$d) use ($user): void {
@@ -467,14 +467,33 @@ final class OAuth
                 }
             }
         });
+        $api = (array) $this->cfg->get('api_tokens', []);
+        $keep = array_filter($api, fn ($t) => !is_array($t) || Users::ownerOf($t) !== $user);
+        if (count($keep) !== count($api)) {
+            $this->cfg->set('api_tokens', $keep);
+            $this->cfg->save();
+        }
     }
 
     // ---------------------------------------------------------------- helpers
 
     public function redirectAllowed(string $uri): bool
     {
+        // Browsers and parse_url() can disagree on the host ("https://evil.com\@claude.ai/" goes to evil.com),
+        // so only plain URIs are accepted: no backslash, whitespace or user info, a plain host name, and the
+        // URI must start exactly with scheme://host[:port] as parsed.
+        if (preg_match('/[\\\\\s\x00-\x1f\x7f]/', $uri)) {
+            return false;
+        }
         $u = parse_url($uri);
-        if (!is_array($u) || isset($u['fragment']) || !isset($u['scheme'], $u['host'])) {
+        if (!is_array($u) || isset($u['fragment']) || isset($u['user']) || isset($u['pass']) || !isset($u['scheme'], $u['host'])) {
+            return false;
+        }
+        if ($u['host'] !== '[::1]' && !preg_match('/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/iD', $u['host'])) {
+            return false;
+        }
+        $authority = $u['scheme'] . '://' . $u['host'] . (isset($u['port']) ? ':' . $u['port'] : '');
+        if (!preg_match('~^' . preg_quote($authority, '~') . '(?:[/?]|$)~iD', $uri)) {
             return false;
         }
         $host = strtolower(trim($u['host'], '[]'));

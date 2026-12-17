@@ -23,7 +23,7 @@ They only see the mailboxes you tick here – and they never see mailbox passwor
 <p class="muted">They open it, choose a password and can connect Claude or ChatGPT right away.</p>
 <?php endif ?>
 
-<?php foreach ($users as $id => $u): ?>
+<?php foreach ($users as $id => $u): $id = (string) $id; ?>
 <details class="client"<?= count($users) === 1 ? ' open' : '' ?>>
   <summary><?= $e($u['name']) ?> <span class="muted">– <?= $e($u['login']) ?> · <?= $u['role'] === 'admin' ? 'Admin' : 'User' ?>
     · <?= count($u['mailboxes']) ?> mailbox<?= count($u['mailboxes']) === 1 ? '' : 'es' ?><?= $u['password_hash'] === null ? ' · invitation open' : '' ?><?= $id === $me ? ' · you' : '' ?></span></summary>

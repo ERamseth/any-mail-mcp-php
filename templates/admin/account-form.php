@@ -93,7 +93,7 @@ IMAP is for reading, SMTP for sending.</p>
   <fieldset>
     <legend>Who can use this mailbox</legend>
     <p class="muted">These people see this mailbox in their Claude or ChatGPT. Add people under <a href="<?= $e($ui->url('/admin/users')) ?>">People</a>.</p>
-    <?php foreach ($people as $id => $label): ?>
+    <?php foreach ($people as $id => $label): $id = (string) $id; ?>
     <label class="check"><input type="checkbox" name="access[<?= $e($id) ?>]" value="1"<?= in_array($id, $access, true) ? ' checked' : '' ?>> <?= $e($label) ?></label>
     <?php endforeach ?>
   </fieldset>

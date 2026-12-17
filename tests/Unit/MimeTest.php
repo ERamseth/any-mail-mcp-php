@@ -51,6 +51,21 @@ final class MimeTest extends TestCase
         $this->assertStringNotContainsString("\r\nTo:", $draft);
     }
 
+    public function testLongAsciiSubjectAndLongFilenameStayUnderTheLineLimit(): void
+    {
+        $subject = trim(str_repeat('Quarterly report and planning notes ', 30));
+        $long = str_repeat('日本語の長いファイル名', 9) . '.pdf';
+        $raw = Mime::build('a@x.test', 'A', ['to' => ['b@x.test'], 'subject' => $subject, 'body' => 'hi', 'attachments' => [
+            ['name' => $long, 'mime' => 'application/pdf', 'data' => 'PDF'],
+            ['name' => 'plain name.pdf', 'mime' => 'application/pdf', 'data' => 'PDF'],
+        ]]);
+        $this->assertLessThanOrEqual(998, max(array_map('strlen', explode("\r\n", $raw))), 'RFC 5322 line limit');
+        $m = \ZBateson\MailMimeParser\Message::from($raw, false);
+        $this->assertSame($subject, $m->getSubject());
+        $this->assertSame($subject, Mime::parseHeaders(explode("\r\n\r\n", $raw)[0])['subject']);
+        $this->assertSame([$long, 'plain name.pdf'], array_map(fn ($p) => $p->getFilename(), $m->getAllAttachmentParts()));
+    }
+
     public function testParseHeadersUnfolds(): void
     {
         $h = Mime::parseHeaders("Subject: one\r\n two\r\nReferences: <a@b>\r\n <c@d>\r\n");

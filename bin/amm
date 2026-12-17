@@ -87,7 +87,7 @@ switch ($cmd) {
         $users->setPassword($id, $pw);
         Session::forConfig($cfg)->endAll($id);
         OAuth::forConfig($cfg)->revokeUser($id);
-        echo 'Password saved for ' . $users->get($id)['login'] . ". They were signed out everywhere.\n";
+        echo 'Password saved for ' . $users->get($id)['login'] . ". They were signed out everywhere and their access tokens were deleted.\n";
         break;
 
     case 'add-account':
@@ -119,7 +119,7 @@ switch ($cmd) {
         if ($users->all() !== []) {
             $logins = $ask('Who may use it in Claude/ChatGPT? Logins, comma-separated',
                 implode(',', array_map(fn ($id) => $users->get($id)['login'], $exists ? $users->usersOf($email)
-                    : array_keys(array_filter($users->all(), fn ($u) => $u['role'] === 'admin')))));
+                    : array_map('strval', array_keys(array_filter($users->all(), fn ($u) => $u['role'] === 'admin'))))));
             $ids = array_map(fn ($l) => $person(trim($l), 'Login'), array_filter(explode(',', $logins), fn ($l) => trim($l) !== ''));
             $users->setMailboxUsers($email, $ids);
         }

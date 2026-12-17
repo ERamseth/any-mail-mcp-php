@@ -41,7 +41,7 @@ final class Invites
         $verb = I18n::t($acc['language'], 'invite.' . $response);
         $c = [
             'to' => [$org], 'cc' => [], 'bcc' => [],
-            'subject' => $verb . ': ' . $inv['summary'],
+            'subject' => $verb . ': ' . trim((string) preg_replace('/\s+/u', ' ', $inv['summary'])), // a title may span lines
             'body' => $verb . ': ' . $inv['summary'] . ($comment ? "\n\n" . $comment : ''),
             'html' => null,
             'attachments' => [['name' => 'invite.ics', 'mime' => 'text/calendar; method=REPLY; charset=UTF-8',

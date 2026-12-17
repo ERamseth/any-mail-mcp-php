@@ -32,7 +32,7 @@ $share = fn (int $v, int $of) => $of > 0 ? max(2, (int) round(100 * $v / $of)) :
   <?php if ($people !== []): ?>
   <select name="person" aria-label="Person">
     <option value="">Everyone</option>
-    <?php foreach ($people as $id => $pn): ?><option value="<?= $e($id) ?>"<?= $id === $person ? ' selected' : '' ?>><?= $e($pn) ?></option><?php endforeach ?>
+    <?php foreach ($people as $id => $pn): ?><option value="<?= $e($id) ?>"<?= (string) $id === $person ? ' selected' : '' ?>><?= $e($pn) ?></option><?php endforeach ?>
   </select>
   <?php endif ?>
   <button class="secondary small">Show</button>
