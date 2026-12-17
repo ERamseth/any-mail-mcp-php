@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace AnyMailMcp;
 
+use AnyMailMcp\Mail\Imap;
 use AnyMailMcp\Mail\Invites;
 use AnyMailMcp\Mail\MailService;
 use AnyMailMcp\Mail\Mime;
@@ -216,7 +217,9 @@ final class Tools
         // so moving other messages there would get around the recipient and delete rules.
         $im = $this->mail->imap($acc);
         $protected = array_map('strtolower', array_filter([$im->specialFolder('sent'), $im->specialFolder('drafts')]));
-        $intoProtected = $name === 'move_messages' && in_array(strtolower((string) $args['target_folder']), $protected, true);
+        // A folder named like Sent or Drafts may become that folder later, so it counts too.
+        $intoProtected = $name === 'move_messages' && (in_array(strtolower((string) $args['target_folder']), $protected, true)
+            || in_array(Imap::specialKindOf((string) $args['target_folder']), ['sent', 'drafts'], true));
         $reason = match (true) {
             $permanent => 'Permanent deletion cannot be undone.',
             $intoProtected => 'Moving messages into ' . $args['target_folder'] . ' changes what counts as sent mail or drafts.',

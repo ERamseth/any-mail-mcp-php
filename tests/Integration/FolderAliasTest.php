@@ -52,10 +52,12 @@ final class FolderAliasTest extends TestCase
                     $this->assertStringContainsString('Folder not found: "Sent"', $e->getMessage());
                 }
             }
-            $this->assertSame('Sent', $tools->call('create_folder', $args)['created']);
-            $names = array_column($tools->call('list_folders', ['account' => 'alice@example.test'])['folders'], 'name');
-            $this->assertContains('Sent', $names);
-            $this->assertContains('INBOX.Sent', $names);
+            try {
+                $tools->call('create_folder', $args);
+                $this->fail('A second sent folder must not be created');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('this account already has one', $e->getMessage());
+            }
         } finally {
             // GreenMail cannot delete folders still selected by another connection.
             if (isset($im)) {
