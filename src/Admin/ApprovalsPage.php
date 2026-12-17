@@ -76,6 +76,12 @@ final class ApprovalsPage
             : $item['summary']['description'];
         (new ActivityLog($ui->cfg->dataDir))->add($item['app'] . ', approved by ' . $approver, $tool, $item['account'],
             $details, $error, $item['user'], $item['user_name'] ?? null, $item['kind'] === 'send' && $error === null);
+        if ($item['kind'] === 'send' && array_key_exists('sent', $r) && $r['sent'] === null) {
+            // The server may well have delivered it: putting it back would invite sending it twice.
+            $ui->session->flash('warn', 'Unclear whether the e-mail went out (' . $error . '). Do not send it again before checking '
+                . 'the Sent folder or asking the recipient. It was removed from the approvals.');
+            return;
+        }
         if ($error !== null) {
             unset($item['id'], $item['created'], $item['expires']);
             $queue->add($item); // keep it, so it can be tried again

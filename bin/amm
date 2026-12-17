@@ -3,12 +3,12 @@
 declare(strict_types=1);
 
 // Command line administration (alternative to the web setup). Run from the app folder:
-//   php bin/amm set-password
+//   php bin/amm set-password [login]    new password for a person (signs them out everywhere)
 //   php bin/amm add-account             interactive; passwords are read hidden and stored encrypted
 //   php bin/amm accounts
 //   php bin/amm test <email>            IMAP + SMTP connection test
 //   php bin/amm remove-account <email>
-//   php bin/amm create-token <name>     static bearer token for clients without OAuth
+//   php bin/amm create-token <name> [login]   static bearer token for clients without OAuth, acting as that person
 //   php bin/amm set <key> <json>        e.g. set public_url '"https://mail.example.com"'
 
 use AnyMailMcp\Account;
@@ -16,6 +16,9 @@ use AnyMailMcp\Config;
 use AnyMailMcp\Crypto;
 use AnyMailMcp\Mail\Imap;
 use AnyMailMcp\Mail\Smtp;
+use AnyMailMcp\Admin\Session;
+use AnyMailMcp\OAuth;
+use AnyMailMcp\Users;
 
 if (PHP_SAPI !== 'cli') {
     exit(1);
@@ -25,6 +28,8 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 $cfg = Config::load(dirname(__DIR__));
 $cfg->ensureDataDir();
 $crypto = new Crypto($cfg->dataDir);
+$users = new Users($cfg);
+$users->migrateLegacy(); // as the web app does: older installations get their admin as a person
 $cmd = $argv[1] ?? 'help';
 
 $ask = function (string $q, ?string $default = null): string {
@@ -46,21 +51,41 @@ $secret = function (string $q): string {
     return $v;
 };
 $yes = fn (string $q, bool $default = false) => in_array(strtolower($ask($q . ' (y/n)', $default ? 'y' : 'n')), ['y', 'yes', 'j', 'ja'], true);
+/** The id of the person with this login (asked for when not given); exits when there is no such person. */
+$person = function (?string $login, string $question) use ($users, $ask): string {
+    if ($users->all() === []) {
+        fwrite(STDERR, "Nobody is set up yet: finish the setup in the browser (or run set-password) first.\n");
+        exit(1);
+    }
+    $admins = array_values(array_filter($users->all(), fn ($u) => $u['role'] === 'admin'));
+    $login ??= $ask($question, count($admins) === 1 ? $admins[0]['login'] : null);
+    $id = $users->idByLogin($login);
+    if ($id === null) {
+        fwrite(STDERR, "No person with the login \"$login\". People: " . implode(', ', array_column($users->all(), 'login')) . "\n");
+        exit(1);
+    }
+    return $id;
+};
 
 switch ($cmd) {
     case 'set-password':
-        $pw = $secret('New admin password (min. 12 characters)');
-        if (mb_strlen($pw) < 12) {
-            fwrite(STDERR, "Too short.\n");
+        // Before the setup created anyone, this sets the admin password the first sign-in turns into the admin account.
+        $id = $users->all() !== [] ? $person($argv[2] ?? null, 'Login (e-mail) of the person') : null;
+        $pw = $secret('New password (min. 12 characters)');
+        if (($problem = Users::passwordProblem($pw, $secret('Repeat'))) !== null) {
+            fwrite(STDERR, $problem . "\n");
             exit(1);
         }
-        if ($pw !== $secret('Repeat')) {
-            fwrite(STDERR, "Passwords differ.\n");
-            exit(1);
+        if ($id === null) {
+            $cfg->set('admin_password_hash', password_hash($pw, PASSWORD_DEFAULT));
+            $cfg->save();
+            echo "Admin password saved.\n";
+            break;
         }
-        $cfg->set('admin_password_hash', password_hash($pw, PASSWORD_DEFAULT));
-        $cfg->save();
-        echo "Admin password saved.\n";
+        $users->setPassword($id, $pw);
+        Session::forConfig($cfg)->endAll($id);
+        OAuth::forConfig($cfg)->revokeUser($id);
+        echo 'Password saved for ' . $users->get($id)['login'] . ". They were signed out everywhere.\n";
         break;
 
     case 'add-account':
@@ -86,7 +111,16 @@ switch ($cmd) {
         foreach (Account::PERMISSIONS as $p) {
             $acc['permissions'][$p] = $yes('Allow ' . $p . '?', false);
         }
-        $cfg->updateAccount($email, fn () => $acc);
+        $exists = isset($cfg->accounts()[$email]);
+        // An existing mailbox keeps everything not asked here (signature, folders, safety rules).
+        $cfg->updateAccount($email, fn (array $raw) => array_replace($raw, $acc));
+        if ($users->all() !== []) {
+            $logins = $ask('Who may use it in Claude/ChatGPT? Logins, comma-separated',
+                implode(',', array_map(fn ($id) => $users->get($id)['login'], $exists ? $users->usersOf($email)
+                    : array_keys(array_filter($users->all(), fn ($u) => $u['role'] === 'admin')))));
+            $ids = array_map(fn ($l) => $person(trim($l), 'Login'), array_filter(explode(',', $logins), fn ($l) => trim($l) !== ''));
+            $users->setMailboxUsers($email, $ids);
+        }
         echo "Saved $email. Test it with: php bin/amm test $email\n";
         break;
 
@@ -114,13 +148,15 @@ switch ($cmd) {
 
     case 'remove-account':
         $cfg->updateAccount(strtolower($argv[2] ?? ''), fn () => null);
+        $users->setMailboxUsers(strtolower($argv[2] ?? ''), []);
         echo "Removed.\n";
         break;
 
     case 'create-token':
         $token = 'amm_' . bin2hex(random_bytes(24));
         $tokens = $cfg->get('api_tokens', []);
-        $tokens[hash('sha256', $token)] = ['name' => $argv[2] ?? 'token', 'created' => time()];
+        $owner = $person($argv[3] ?? null, 'Login (e-mail) of the person the token acts as');
+        $tokens[hash('sha256', $token)] = ['name' => $argv[2] ?? 'token', 'created' => time(), 'user' => $owner];
         $cfg->set('api_tokens', $tokens);
         $cfg->save();
         echo "Token (shown once): $token\nUse it as header  Authorization: Bearer <token>\n";
@@ -133,5 +169,5 @@ switch ($cmd) {
         break;
 
     default:
-        echo "Commands: set-password, add-account, accounts, test <email>, remove-account <email>, create-token <name>, set <key> <json>\n";
+        echo "Commands: set-password [login], add-account, accounts, test <email>, remove-account <email>, create-token <name> [login], set <key> <json>\n";
 }

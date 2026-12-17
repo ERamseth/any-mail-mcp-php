@@ -75,7 +75,7 @@ IMAP is for reading, SMTP for sending.</p>
       <b>Approvals</b> until the person who asked (or an admin) sends it.</p>
     <?php $sf = $acc['safety']; ?>
     <label>When sending needs approval</label>
-    <?php foreach (['new' => ['Only for new recipients (recommended)', 'Replies and e-mails to addresses this mailbox wrote to before go out directly – also colleagues on your own domain and the trusted addresses below. The first e-mail to anyone else waits for you. This stops e-mails that trick Claude into sending data to strangers.'],
+    <?php foreach (['new' => ['Only for new recipients (recommended)', 'Replies and e-mails to addresses this mailbox wrote to before go out directly – also colleagues on your own company domain (not on public providers like Gmail or Outlook.com) and the trusted addresses below. The first e-mail to anyone else waits for you. This stops e-mails that trick Claude into sending data to strangers.'],
         'always' => ['Always', 'Every e-mail waits until a person clicks "Send". Safest, one click more.'],
         'never' => ['Never', 'E-mails go out directly (only the hourly limit applies).']] as $v => [$l, $h]): ?>
     <label class="check"><input type="radio" name="safety[approval]" value="<?= $v ?>"<?= $sf['approval'] === $v ? ' checked' : '' ?>> <span><?= $e($l) ?><span class="hint" style="display:block"><?= $e($h) ?></span></span></label>

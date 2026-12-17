@@ -212,8 +212,14 @@ final class Tools
         $max = $acc['safety']['max_bulk'];
         $permanent = $name === 'delete_messages' && (($args['permanent'] ?? false) === true
             || strcasecmp($folder, (string) $this->mail->imap($acc)->specialFolder('trash')) === 0);
+        // Mail in Sent counts as "written to before" and drafts may be deleted when replaced or sent,
+        // so moving other messages there would get around the recipient and delete rules.
+        $im = $this->mail->imap($acc);
+        $protected = array_map('strtolower', array_filter([$im->specialFolder('sent'), $im->specialFolder('drafts')]));
+        $intoProtected = $name === 'move_messages' && in_array(strtolower((string) $args['target_folder']), $protected, true);
         $reason = match (true) {
             $permanent => 'Permanent deletion cannot be undone.',
+            $intoProtected => 'Moving messages into ' . $args['target_folder'] . ' changes what counts as sent mail or drafts.',
             count($uids) > $max => count($uids) . ' messages at once (limit ' . $max . ').',
             default => null,
         };

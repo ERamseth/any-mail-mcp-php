@@ -46,6 +46,9 @@ final class Outbox
     public function sendMessage(array $acc, array $c): array
     {
         Account::requirePermission($acc, 'send', 'Sending');
+        if ($c['to'] === []) {
+            throw new UserError('At least one recipient (to) is required');
+        }
         $msg = Mime::build($acc['email'], $acc['name'], $c);
         return $this->deliver($acc, $msg, array_merge($c['to'], $c['cc'], $c['bcc']), Mime::withBcc($msg, $c['bcc']))
             + ['attachments' => self::attachmentSummary($c['attachments'])];
@@ -61,6 +64,9 @@ final class Outbox
             'to' => $c['to'], 'subject' => $c['subject'], 'attachments' => self::attachmentSummary($c['attachments'])];
         if ($replaceUid !== null) {
             try {
+                if (!$im->isDraft($drafts, $replaceUid)) {
+                    throw new UserError('message ' . $replaceUid . ' in ' . $drafts . ' is not a draft');
+                }
                 $im->expunge($drafts, [$replaceUid]);
                 $out['replaced_draft_removed'] = true;
             } catch (Throwable $e) {
@@ -76,8 +82,11 @@ final class Outbox
     {
         Account::requirePermission($acc, 'send', 'Sending');
         $im = $this->mail->imap($acc);
-        $folder ??= $im->requireSpecial('drafts');
+        $drafts = $im->requireSpecial('drafts');
+        $folder ??= $drafts;
         $raw = $im->raw($folder, $uid);
+        // Only a real draft is removed after sending; any other message it was pointed at stays where it is.
+        $removable = strcasecmp($folder, $drafts) === 0 && $im->isDraft($folder, $uid);
         [$head, $body] = array_pad(preg_split('/\r?\n\r?\n/', $raw, 2), 2, '');
         $lines = preg_split('/\r?\n(?![ \t])/', rtrim($head)) ?: [];
         $h = Mime::parseHeaders($head);
@@ -115,8 +124,11 @@ final class Outbox
         }
         $body = str_replace(["\r\n", "\n"], ["\n", "\r\n"], $body);
         $r = $this->deliver($acc, implode("\r\n", array_merge($wire, $add)) . "\r\n\r\n" . $body, $rcpt,
-            implode("\r\n", array_merge($stored, $add)) . "\r\n\r\n" . $body, ['folder' => $folder, 'uid' => $uid]);
-        if ($r['sent'] === true) {
+            implode("\r\n", array_merge($stored, $add)) . "\r\n\r\n" . $body, $removable ? ['folder' => $folder, 'uid' => $uid] : null);
+        if ($r['sent'] === true && !$removable) {
+            $r['draft_removed'] = false;
+            $r['note'] = 'The message was kept in ' . $folder . ' because it is not a draft in the Drafts folder.';
+        } elseif ($r['sent'] === true) {
             try {
                 $im->expunge($folder, [$uid]);
                 $r['draft_removed'] = true;
@@ -215,12 +227,17 @@ final class Outbox
                 return $this->guard->holdMessage($acc, $stored, $recipients, $check['new'], $check['reason'], $draft);
             }
         }
-        return $this->transmit($acc, $wire, $recipients, $stored);
+        $r = $this->transmit($acc, $wire, $recipients, $stored);
+        if ($r['sent'] === false) {
+            $this->guard?->release($acc['email']); // certainly not sent: it does not count against the hourly limit
+        }
+        return $r;
     }
 
     /** Sends an e-mail a person approved, exactly as it was shown to them. */
     public function sendApproved(array $acc, array $item, ?SendGuard $record = null): array
     {
+        Account::requirePermission($acc, 'send', 'Sending'); // it may have been switched off while the e-mail waited
         $r = $this->transmit($acc, Mime::withoutBcc($item['message']), $item['recipients'], $item['message']);
         if ($r['sent'] === true) {
             $record?->recordSent($acc['email'], $item['recipients']);

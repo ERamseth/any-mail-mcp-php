@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AnyMailMcp\Admin;
 
 use AnyMailMcp\Account;
+use AnyMailMcp\Config;
 use AnyMailMcp\ActivityLog;
 use AnyMailMcp\MailboxStatus;
 use AnyMailMcp\Crypto;
@@ -105,12 +106,14 @@ final class Accounts
             $this->start('The form expired. Please start again.');
         }
         $acc = $this->fromPost($base);
+        $this->refuseIfAddedMeanwhile($stored, $acc['email']);
         $notice = array_map(fn ($m) => ['err', $m], $this->validate($acc));
         if ($notice === []) {
             [$ok, $notice] = $this->connectionTest($acc);
             if (!$ok && $this->ui->post('save_anyway') === '') {
                 array_unshift($notice, ['err', 'The connection test failed. Fix the settings, or tick "Save anyway".']);
             } else {
+                $this->refuseIfAddedMeanwhile($stored, $acc['email']); // the test can take a while
                 $this->persist($acc);
                 $this->ui->users->setMailboxUsers($acc['email'], $this->postedAccess());
                 (new MailboxStatus($this->ui->cfg, $this->crypto))->check($acc);
@@ -122,6 +125,16 @@ final class Accounts
         // Keep what was typed (incl. a new password) for the next attempt.
         $this->ui->session->set(self::DRAFT, $acc);
         $this->showForm($acc, $stored === null, $notice, ProviderHints::for($acc['email'], $acc['imap']['host'], $acc['smtp']['host']));
+    }
+
+    /** Adding must never overwrite a mailbox someone else added since this form was opened. */
+    private function refuseIfAddedMeanwhile(?array $stored, string $email): void
+    {
+        if ($stored === null && isset(Config::load($this->ui->cfg->appDir)->accounts()[$email])) {
+            $this->ui->session->set(self::DRAFT, null);
+            $this->ui->session->flash('warn', $email . ' was added in the meantime, so your form was not saved. Here are its settings.');
+            $this->ui->redirect('/admin/account?email=' . rawurlencode($email));
+        }
     }
 
     private function test(array $stored): never

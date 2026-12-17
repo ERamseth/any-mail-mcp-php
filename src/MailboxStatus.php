@@ -27,6 +27,7 @@ final class MailboxStatus
     {
         try {
             $im = new Imap(Account::withSecrets($account, $this->crypto));
+            $im->mailbox(); // connects and signs in; throws on failure (status() alone would hide that)
             $s = $im->status('INBOX');
             $row = ['ok' => true, 'unseen' => $s['unseen'], 'total' => $s['messages'], 'error' => null];
         } catch (Throwable $e) {

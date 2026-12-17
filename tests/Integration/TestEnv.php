@@ -57,6 +57,16 @@ final class TestEnv
         return $cfg;
     }
 
+    /** Stores a raw message directly on the server (as another mail program would); returns its UID. */
+    public static function append(string $user, string $folder, string $raw, array $flags = []): int
+    {
+        $mb = new Mailbox(['host' => self::HOST, 'port' => 3993, 'encryption' => 'ssl', 'validate_cert' => false,
+            'username' => "$user@example.test", 'password' => 'secret']);
+        $uid = $mb->folders()->find($folder)->messages()->append($raw, $flags);
+        $mb->disconnect();
+        return $uid;
+    }
+
     /** Creates Sent/Drafts/Trash and empties all folders of a user. */
     public static function resetMailbox(string $user): void
     {

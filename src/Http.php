@@ -111,7 +111,9 @@ final class Http
     public static function clientIp(Config $cfg): string
     {
         if ($cfg->get('trust_proxy') === true && !empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-            return trim(explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'])[0]);
+            // The proxy appends the address it saw; everything left of it was sent by the client and can be made up.
+            $hops = explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR']);
+            return trim((string) end($hops));
         }
         return (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
     }

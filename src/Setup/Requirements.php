@@ -67,9 +67,20 @@ final class Requirements
         if (!function_exists('curl_init')) {
             return null;
         }
+        $parts = parse_url($url);
+        $host = (string) ($parts['host'] ?? '');
+        if ($host === '') {
+            return null;
+        }
+        // The base URL comes from the request's Host header before setup pins it. Always connect to this
+        // server itself (the address the request arrived on), so the check cannot be aimed at other machines.
+        $self = filter_var($_SERVER['SERVER_ADDR'] ?? '', FILTER_VALIDATE_IP) ?: '127.0.0.1';
+        $port = (int) ($parts['port'] ?? (($parts['scheme'] ?? '') === 'https' ? 443 : 80));
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_NOBODY => true, CURLOPT_TIMEOUT => 4,
-            CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS]);
+            CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_RESOLVE => [trim($host, '[]') . ':' . $port . ':' . (str_contains($self, ':') ? '[' . $self . ']' : $self)]]);
         $ok = curl_exec($c);
         $code = (int) curl_getinfo($c, CURLINFO_RESPONSE_CODE);
         if ($ok === false || $code === 0) {

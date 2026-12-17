@@ -61,7 +61,8 @@ final class Invites
             return $i;
         }
         foreach ($body['attachments'] as $att) {
-            if (preg_match('/\.ics$/i', $att['name']) || str_starts_with($att['mime_type'], 'text/calendar')) {
+            if ((preg_match('/\.ics$/i', $att['name']) || str_starts_with($att['mime_type'], 'text/calendar'))
+                && $att['size_bytes'] <= 2_000_000) { // a large calendar export is no invitation; reading must not fail on it
                 $p = $im->partOf($folder, $m, $att['section'], 2_000_000);
                 if ($i = Invite::parse($p['data'])) {
                     return $i;

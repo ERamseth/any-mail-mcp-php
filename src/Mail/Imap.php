@@ -21,6 +21,12 @@ use Throwable;
  */
 final class Imap
 {
+    /** Charset names mail programs use that mbstring knows under another name. */
+    private const CHARSET_ALIASES = [
+        'ISO-8859-1' => 'Windows-1252', 'KS_C_5601-1987' => 'CP949', 'KS_C_5601-1989' => 'CP949', 'EUC-KR' => 'CP949',
+        'ISO-8859-8-I' => 'ISO-8859-8', 'GB2312' => 'GB18030', 'GBK' => 'GB18030', 'WINDOWS-874' => 'CP874',
+    ];
+
     private ?Mailbox $mailbox = null;
     private ?array $folderCache = null;
     /** @var array<string, FolderInterface> folders already looked up on the server, by UTF-8 name */
@@ -202,7 +208,7 @@ final class Imap
     public function renameFolder(string $from, string $to): void
     {
         $this->assertValidName($to);
-        $this->folder($from)->move($to);
+        $this->folder($from)->move(Str::toImapUtf7($to)); // RENAME, unlike CREATE, does not encode the name itself
         $this->foldersChanged();
     }
 
@@ -381,6 +387,12 @@ final class Imap
         return ['name' => $name, 'mime' => strtolower($p->type() . '/' . $p->subtype()), 'data' => $this->decodePart($m, $p, false)];
     }
 
+    /** Whether the message carries the \Draft flag (set by mail programs on drafts, never by our tools on other mail). */
+    public function isDraft(string $folder, int $uid): bool
+    {
+        return in_array('\\draft', array_map('strtolower', $this->fetch($folder, $uid, false)->flags()), true);
+    }
+
     /** Complete raw message (header + body), e.g. to send a stored draft as is. */
     public function raw(string $folder, int $uid): string
     {
@@ -490,7 +502,12 @@ final class Imap
         if ($asText) {
             $charset = strtoupper((string) ($p->charset() ?? 'UTF-8'));
             if ($charset !== 'UTF-8' && $charset !== 'US-ASCII') {
-                $conv = @mb_convert_encoding($data, 'UTF-8', $charset === 'ISO-8859-1' ? 'Windows-1252' : $charset);
+                $charset = self::CHARSET_ALIASES[$charset] ?? $charset;
+                try {
+                    $conv = @mb_convert_encoding($data, 'UTF-8', $charset);
+                } catch (\ValueError) {
+                    $conv = @iconv($charset, 'UTF-8//IGNORE', $data); // charsets mbstring does not know, e.g. Thai
+                }
                 $data = is_string($conv) ? $conv : $data;
             }
             if (!mb_check_encoding($data, 'UTF-8')) {

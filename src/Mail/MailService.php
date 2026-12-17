@@ -224,7 +224,7 @@ final class MailService
             $r = ['content_notice' => self::notice($marker)] + $r;
             $r['text'] = Visible::wrap($clean, $marker);
             if ($invisible > 0) {
-                $r['safety_warnings'] = [$invisible . ' invisible characters were removed from this file.'];
+                $r['safety_warnings'][] = $invisible . ' invisible characters were removed from this file.';
             }
         }
         return $r;
@@ -288,10 +288,10 @@ final class MailService
         Account::requirePermission($acc, 'folders', 'Folder management');
         $this->assertNotSystemFolder($acc, $name);
         $im = $this->imap($acc);
-        $st = $im->status($name);
-        $im->folder($name);
-        if (($st['messages'] ?? 0) > 0) {
-            throw new UserError('Folder is not empty (' . $st['messages'] . ' messages); move or delete them first');
+        // When STATUS gives no count, count the messages directly: an unknown count must not pass as empty.
+        $count = $im->status($name)['messages'] ?? count($im->search($name, []));
+        if ($count > 0) {
+            throw new UserError('Folder is not empty (' . $count . ' messages); move or delete them first');
         }
         foreach ($im->folders() as $f) {
             if ($f['name'] !== $name && $f['delimiter'] !== '' && str_starts_with($f['name'], $name . $f['delimiter'])) {
