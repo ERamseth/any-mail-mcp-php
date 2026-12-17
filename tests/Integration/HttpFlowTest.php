@@ -83,6 +83,14 @@ final class HttpFlowTest extends TestCase
         $this->assertStringStartsWith(self::REDIRECT . '?', $h['location']);
         $this->assertSame('xyz', $cb['state']);
 
+        // state is optional (PKCE protects the flow): without it, denying still redirects back to the app.
+        [, , $html] = $this->http('GET', '/oauth/authorize?' . str_replace('&state=xyz', '', $query));
+        preg_match('/name="nonce" value="([a-f0-9]+)"/', $html, $m);
+        [$st, $h] = $this->http('POST', '/oauth/authorize', ['nonce' => $m[1], 'decision' => 'deny']);
+        $this->assertSame(302, $st);
+        $this->assertStringContainsString('error=access_denied', $h['location']);
+        $this->assertStringNotContainsString('state=', $h['location']);
+
         // Token exchange; a code works once and only with the right verifier
         $tokenReq = ['grant_type' => 'authorization_code', 'code' => $cb['code'], 'client_id' => $clientId, 'redirect_uri' => self::REDIRECT, 'code_verifier' => $verifier];
         [$st, , $body] = $this->http('POST', '/oauth/token', $tokenReq);

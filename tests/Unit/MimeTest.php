@@ -36,6 +36,21 @@ final class MimeTest extends TestCase
         $this->assertStringNotContainsString('Bcc:', $msg);
     }
 
+    public function testLongHeadersAreFoldedAndDraftsMayHaveNoRecipient(): void
+    {
+        $to = array_map(fn ($i) => "person$i@example.com", range(1, 60));
+        $subject = str_repeat('Grüsse aus Zürich – 東京 ', 20);
+        $raw = Mime::build('a@x.test', 'Zoë Müller', ['to' => $to, 'cc' => ['c@x.test'], 'subject' => $subject, 'body' => 'hi', 'attachments' => []]);
+        $this->assertLessThanOrEqual(998, max(array_map('strlen', explode("\r\n", $raw))), 'RFC 5322 line limit');
+        $m = \ZBateson\MailMimeParser\Message::from($raw, false);
+        $this->assertSame($subject, $m->getSubject());
+        $this->assertCount(60, $m->getHeader('to')->getAddresses());
+        $this->assertSame($subject, Mime::decodeHeader(Mime::parseHeaders(explode("\r\n\r\n", $raw)[0])['subject']));
+
+        $draft = Mime::build('a@x.test', 'A', ['to' => [], 'subject' => 'Notes', 'body' => 'x', 'attachments' => []]);
+        $this->assertStringNotContainsString("\r\nTo:", $draft);
+    }
+
     public function testParseHeadersUnfolds(): void
     {
         $h = Mime::parseHeaders("Subject: one\r\n two\r\nReferences: <a@b>\r\n <c@d>\r\n");

@@ -17,7 +17,10 @@ final class OAuth
     private const CODE_TTL = 300;
     private const FORM_TTL = 900;
     private const CLIENT_IDLE_TTL = 180 * 86400;
+    private const UNUSED_CLIENT_TTL = 7 * 86400; // registered, but nobody ever signed in with it
     private const MAX_CLIENTS = 200;
+    private const MAX_FORMS = 500;        // open sign-in forms, all clients together
+    private const MAX_FORMS_PER_IP = 60;  // per hour
     private const MAX_FAILS = 5;          // per IP address
     private const MAX_LOGIN_FAILS = 20;   // per login, across all addresses (slows distributed guessing)
     private const FAIL_WINDOW = 900;
@@ -167,8 +170,18 @@ final class OAuth
         $ok = $this->store->transaction(function (array &$d) use ($id, $name, $uris, $method, $secret, $ip): bool {
             $this->purge($d);
             $recent = array_filter($d['registrations'][$ip] ?? [], fn ($t) => $t > time() - 3600);
-            if (count($recent) >= 20 || count($d['clients'] ?? []) >= self::MAX_CLIENTS) {
+            if (count($recent) >= 20) {
                 return false;
+            }
+            if (count($d['clients'] ?? []) >= self::MAX_CLIENTS) {
+                // Full: make room by dropping the oldest client nobody ever signed in with, so that
+                // mass registrations cannot block real apps from connecting.
+                $unused = array_filter($d['clients'], [self::class, 'unused']);
+                if ($unused === []) {
+                    return false;
+                }
+                uasort($unused, fn ($a, $b) => ($a['created'] ?? 0) <=> ($b['created'] ?? 0));
+                unset($d['clients'][array_key_first($unused)]);
             }
             $recent[] = time();
             $d['registrations'][$ip] = array_values($recent);
@@ -200,10 +213,24 @@ final class OAuth
         $nonce = bin2hex(random_bytes(32));
         $keep = array_intersect_key($p, array_flip(['client_id', 'redirect_uri', 'code_challenge', 'resource', 'state']));
         $keep = array_map(fn ($v) => is_string($v) ? $v : '', $keep);
-        $this->store->transaction(function (array &$d) use ($nonce, $keep): void {
+        $ip = Http::clientIp($this->cfg);
+        $stored = $this->store->transaction(function (array &$d) use ($nonce, $keep, $ip): bool {
             $this->purge($d);
+            if (count($d['forms'][$ip] ?? []) >= self::MAX_FORMS_PER_IP) {
+                return false;
+            }
+            $d['forms'][$ip][] = time();
+            $forms = array_filter($d['tokens'] ?? [], fn ($t) => ($t['kind'] ?? '') === 'form');
+            if (count($forms) >= self::MAX_FORMS) {
+                uasort($forms, fn ($a, $b) => $a['exp'] <=> $b['exp']);
+                unset($d['tokens'][array_key_first($forms)]); // the oldest open form expires early
+            }
             $d['tokens'][hash('sha256', $nonce)] = ['kind' => 'form', 'exp' => time() + self::FORM_TTL, 'params' => $keep];
+            return true;
         });
+        if (!$stored) {
+            $this->page('Too many attempts', '<p>Too many sign-in forms were opened from your address. Wait an hour and try again.</p>', 429);
+        }
         $host = (string) parse_url($keep['redirect_uri'], PHP_URL_HOST);
         $body = '<p><strong>' . Http::e($client['name']) . '</strong> wants access to the mailboxes of this server.</p>'
             . '<p class="muted">After you allow it, you will be sent back to <strong>' . Http::e($host) . '</strong>.</p>'
@@ -237,7 +264,7 @@ final class OAuth
         $client = $this->clientFor($form + ['response_type' => 'code', 'code_challenge_method' => 'S256']);
         $redirect = $form['redirect_uri'];
         $sep = str_contains($redirect, '?') ? '&' : '?';
-        $state = $form['state'] !== '' ? '&state=' . rawurlencode($form['state']) : '';
+        $state = ($form['state'] ?? '') !== '' ? '&state=' . rawurlencode($form['state']) : ''; // state is optional
 
         if (($_POST['decision'] ?? '') !== 'allow') {
             $this->consumeForm($nonce);
@@ -480,6 +507,12 @@ final class OAuth
         return in_array($r, [$base, $base . '/mcp', $base . '/index.php'], true);
     }
 
+    /** A client nobody ever got a token for (issue() and authenticate() record who used it). */
+    private static function unused(array $c): bool
+    {
+        return empty($c['users']) && ($c['last_used'] ?? 0) <= ($c['created'] ?? 0);
+    }
+
     private function purge(array &$d): void
     {
         $now = time();
@@ -489,11 +522,12 @@ final class OAuth
             }
         }
         foreach ($d['clients'] ?? [] as $k => $c) {
-            if (($c['last_used'] ?? 0) < $now - self::CLIENT_IDLE_TTL) {
+            if (($c['last_used'] ?? 0) < $now - self::CLIENT_IDLE_TTL
+                || (self::unused($c) && ($c['created'] ?? 0) < $now - self::UNUSED_CLIENT_TTL)) {
                 unset($d['clients'][$k]);
             }
         }
-        foreach (['fails', 'registrations'] as $bucket) {
+        foreach (['fails', 'registrations', 'forms'] as $bucket) {
             foreach ($d[$bucket] ?? [] as $ip => $list) {
                 $list = array_values(array_filter($list, fn ($t) => $t > $now - 3600));
                 if ($list === []) {

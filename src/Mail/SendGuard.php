@@ -19,6 +19,18 @@ final class SendGuard
 {
     public const MODES = ['new', 'always', 'never'];
 
+    /** Public mail providers: sharing one of these domains does not make someone a colleague. */
+    private const PUBLIC_DOMAINS = [
+        'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'ymail.com',
+        'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'pm.me', 'mail.com', 'zoho.com',
+        'fastmail.com', 'hey.com', 'gmx.de', 'gmx.net', 'gmx.at', 'gmx.ch', 'gmx.com', 'web.de', 't-online.de',
+        'freenet.de', 'posteo.de', 'mailbox.org', 'bluewin.ch', 'hispeed.ch', 'orange.fr', 'free.fr', 'laposte.net',
+        'libero.it', 'yandex.ru', 'yandex.com', 'mail.ru', 'qq.com', '163.com', '126.com', 'naver.com',
+    ];
+
+    /** account => timestamp of the hourly-limit slot this request reserved in check() */
+    private array $reserved = [];
+
     private readonly FileStore $known;
 
     /** @param array{id: ?string, name: ?string, app: ?string} $who the person and app asking */
@@ -39,10 +51,7 @@ final class SendGuard
     {
         $s = $acc['safety'];
         $email = $acc['email'];
-        [$known, $sentLastHour] = $this->known->transaction(fn (array &$d) => [
-            $d['known'][$email] ?? [],
-            count(array_filter($d['sent'][$email] ?? [], fn ($t) => $t > time() - 3600)),
-        ]);
+        $known = $this->known->transaction(fn (array &$d) => $d['known'][$email] ?? []);
         $new = [];
         if ($s['approval'] !== 'never') {
             $inSent = []; // address => found in the Sent folder
@@ -67,10 +76,47 @@ final class SendGuard
         $reason = match (true) {
             $s['approval'] === 'always' => 'Every e-mail from this mailbox needs approval.',
             $new !== [] && $s['approval'] === 'new' => 'First e-mail to ' . implode(', ', $new) . '.',
-            $sentLastHour >= $s['max_per_hour'] => 'More than ' . $s['max_per_hour'] . ' e-mails in the last hour from this mailbox.',
+            !$this->reserveSlot($email, $s['max_per_hour']) => 'More than ' . $s['max_per_hour'] . ' e-mails in the last hour from this mailbox.',
             default => null,
         };
         return ['reason' => $reason, 'new' => $new];
+    }
+
+    /**
+     * Counts this e-mail against the hourly limit in the same locked step that checks it, so parallel
+     * requests cannot all pass on the old count. False if the limit is reached.
+     */
+    private function reserveSlot(string $account, int $max): bool
+    {
+        $now = time();
+        $ok = $this->known->transaction(function (array &$d) use ($account, $max, $now): bool {
+            $d['sent'][$account] = array_values(array_filter($d['sent'][$account] ?? [], fn ($t) => $t > $now - 3600));
+            if (count($d['sent'][$account]) >= $max) {
+                return false;
+            }
+            $d['sent'][$account][] = $now;
+            return true;
+        });
+        if ($ok) {
+            $this->reserved[$account] = $now;
+        }
+        return $ok;
+    }
+
+    /** Gives back the slot check() reserved, when the e-mail was certainly not sent. */
+    public function release(string $account): void
+    {
+        $t = $this->reserved[$account] ?? null;
+        unset($this->reserved[$account]);
+        if ($t === null) {
+            return;
+        }
+        $this->known->transaction(function (array &$d) use ($account, $t): void {
+            $i = array_search($t, $d['sent'][$account] ?? [], true);
+            if ($i !== false) {
+                array_splice($d['sent'][$account], $i, 1);
+            }
+        });
     }
 
     /** Puts an e-mail into the approval queue; returns the tool result for the AI. */
@@ -109,12 +155,16 @@ final class SendGuard
     /** Remembers successful sends: the recipients become known, and the hourly count goes up. */
     public function recordSent(string $account, array $recipients): void
     {
-        $this->known->transaction(function (array &$d) use ($account, $recipients): void {
+        $reserved = isset($this->reserved[$account]);
+        unset($this->reserved[$account]);
+        $this->known->transaction(function (array &$d) use ($account, $recipients, $reserved): void {
             foreach ($recipients as $r) {
                 $d['known'][$account][strtolower($r)] = time();
             }
             $d['sent'][$account] = array_values(array_filter($d['sent'][$account] ?? [], fn ($t) => $t > time() - 3600));
-            $d['sent'][$account][] = time();
+            if (!$reserved) {
+                $d['sent'][$account][] = time(); // e.g. approved e-mails, which were not counted in check()
+            }
             if (count($d['known'][$account]) > 20000) {
                 arsort($d['known'][$account]);
                 $d['known'][$account] = array_slice($d['known'][$account], 0, 20000, true);
@@ -126,8 +176,8 @@ final class SendGuard
     private function isTrusted(array $acc, string $address): bool
     {
         $domain = Mime::domain($address);
-        if ($domain !== '' && $domain === Mime::domain($acc['email'])) {
-            return true; // colleagues on the same domain
+        if ($domain !== '' && $domain === Mime::domain($acc['email']) && !in_array($domain, self::PUBLIC_DOMAINS, true)) {
+            return true; // colleagues on the same (company) domain
         }
         foreach ($acc['safety']['trusted'] as $t) {
             if ($t === $address || ltrim($t, '@') === $domain) {
@@ -137,7 +187,10 @@ final class SendGuard
         return false;
     }
 
-    /** Looks in the Sent folder for an earlier e-mail to this exact address (To or Cc). */
+    /**
+     * Looks in the Sent folder for an earlier e-mail from this mailbox to this exact address (To or Cc).
+     * Drafts and other people's messages there do not count: they may have been put there, not sent.
+     */
     private function sentBefore(array $acc, string $address): bool
     {
         try {
@@ -149,6 +202,10 @@ final class SendGuard
             foreach (['to', 'cc'] as $field) {
                 $uids = array_slice($im->search($sent, [$field => $address]), 0, 3);
                 foreach ($im->fetchMany($sent, $uids, false) as $m) {
+                    if (in_array('\\draft', array_map('strtolower', $m->flags()), true)
+                        || strcasecmp((string) $m->from()?->email(), $acc['email']) !== 0) {
+                        continue;
+                    }
                     $h = Mime::parseHeaders($im->rawHeader($m));
                     $list = Mime::decodeHeader(($h['to'] ?? '') . ',' . ($h['cc'] ?? ''));
                     if (preg_match('/(^|[\s<,;"])' . preg_quote($address, '/') . '($|[\s>,;"])/i', $list)) {

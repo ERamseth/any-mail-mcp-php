@@ -46,6 +46,30 @@ final class SecurityTest extends TestCase
         $this->assertNotNull($oauth->checkLogin('10.9.9.9', 'ben@example.test', 'bens long password')[0]);
     }
 
+    public function testClientIpIsTheAddressTheProxyAdded(): void
+    {
+        $this->cfg->set('trust_proxy', true);
+        $_SERVER['REMOTE_ADDR'] = '10.0.0.9';
+        $_SERVER['HTTP_X_FORWARDED_FOR'] = '1.2.3.4, 5.6.7.8'; // the client wrote the first one itself
+        try {
+            $this->assertSame('5.6.7.8', \AnyMailMcp\Http::clientIp($this->cfg));
+        } finally {
+            unset($_SERVER['HTTP_X_FORWARDED_FOR'], $_SERVER['REMOTE_ADDR']);
+        }
+    }
+
+    public function testRegistrationFloodCannotBlockNewApps(): void
+    {
+        $oauth = OAuth::forConfig($this->cfg);
+        for ($i = 0; $i < 200; $i++) {
+            $this->assertNotNull($oauth->createClient('Spam ' . $i, ['https://claude.ai/cb'], 'none', '10.2.' . intdiv($i, 20) . '.1'));
+        }
+        // Full of clients nobody ever used: the oldest makes room.
+        $this->assertNotNull($oauth->createClient('Claude', ['https://claude.ai/cb'], 'none', '10.3.0.1'));
+        $ids = array_keys((new \AnyMailMcp\FileStore($this->dir . '/oauth.php'))->transaction(fn (array &$d) => $d['clients']));
+        $this->assertCount(200, $ids);
+    }
+
     public function testExpiredApiTokenIsRefused(): void
     {
         $this->cfg->set('api_tokens', [

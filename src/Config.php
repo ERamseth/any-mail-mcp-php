@@ -207,7 +207,7 @@ final class Config
     public static function atomicWrite(string $file, string $contents): void
     {
         $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
-        if (file_put_contents($tmp, $contents, LOCK_EX) !== strlen($contents)) {
+        if (@file_put_contents($tmp, $contents, LOCK_EX) !== strlen($contents)) { // reported by the exception below
             @unlink($tmp);
             throw new RuntimeException('Cannot write ' . basename($file));
         }

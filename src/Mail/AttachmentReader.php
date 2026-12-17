@@ -29,8 +29,16 @@ final class AttachmentReader
             return self::pdf($data);
         }
         if (in_array($ext, ['txt', 'csv', 'tsv', 'json', 'log', 'md', 'xml', 'ics', 'vcf', 'eml', 'html', 'htm'], true)) {
+            if ($ext === 'eml') {
+                return self::eml($data);
+            }
             if (!mb_check_encoding($data, 'UTF-8')) {
                 $data = mb_convert_encoding($data, 'UTF-8', 'Windows-1252');
+            }
+            if ($ext === 'html' || $ext === 'htm') {
+                // Only what a reader of the page sees: text hidden with styles is how instructions get smuggled in.
+                $v = Visible::body('', $data);
+                return self::ok($v['text']) + ($v['warnings'] !== [] ? ['safety_warnings' => $v['warnings']] : []);
             }
             return self::ok($data);
         }
@@ -38,6 +46,25 @@ final class AttachmentReader
             return self::office($data, $ext);
         }
         return ['text_status' => 'unsupported_format', 'hint' => 'Readable: PDF, DOCX, XLSX, text formats and JPEG/PNG/GIF/WebP images'];
+    }
+
+    /** An attached e-mail: its main headers and the text its reader sees (as read_message gives it). */
+    private static function eml(string $data): array
+    {
+        try {
+            $m = \ZBateson\MailMimeParser\Message::from($data, false);
+            $head = '';
+            foreach (['From', 'To', 'Cc', 'Date', 'Subject'] as $h) {
+                $value = (string) $m->getHeader($h)?->getRawValue();
+                if ($value !== '') {
+                    $head .= $h . ': ' . Mime::decodeHeader($value) . "\n";
+                }
+            }
+            $v = Visible::body((string) $m->getTextContent(), (string) $m->getHtmlContent());
+        } catch (Throwable) {
+            return ['text_status' => 'eml_parse_failed'];
+        }
+        return self::ok($head . "\n" . $v['text']) + ($v['warnings'] !== [] ? ['safety_warnings' => $v['warnings']] : []);
     }
 
     private static function ok(string $text): array

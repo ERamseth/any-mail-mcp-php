@@ -20,10 +20,7 @@ final class Mime
 
     public static function build(string $fromEmail, string $fromName, array $c): string
     {
-        $to = $c['to'] ?? [];
-        if ($to === []) {
-            throw new UserError('At least one recipient (to) is required');
-        }
+        $to = $c['to'] ?? []; // may be empty for a draft
         $subject = (string) ($c['subject'] ?? '');
         if (preg_match('/[\r\n]/', $subject)) {
             throw new UserError('Subject must be a single line');
@@ -33,9 +30,13 @@ final class Mime
         if ($body === '' && $html !== null) {
             $body = self::htmlToText($html);
         }
-        $headers = ['From: ' . self::mailbox($fromEmail, $fromName), 'To: ' . implode(', ', $to)];
+        // One address per line, so long lists stay under the 998-character line limit (RFC 5322).
+        $headers = ['From: ' . self::mailbox($fromEmail, $fromName)];
+        if ($to !== []) {
+            $headers[] = 'To: ' . implode(",\r\n ", $to);
+        }
         if (!empty($c['cc'])) {
-            $headers[] = 'Cc: ' . implode(', ', $c['cc']);
+            $headers[] = 'Cc: ' . implode(",\r\n ", $c['cc']);
         }
         if (!empty($c['in_reply_to'])) {
             $headers[] = 'In-Reply-To: ' . $c['in_reply_to'];
@@ -99,7 +100,7 @@ final class Mime
     /** Copy for Sent/Drafts: same message plus the Bcc header (never sent on the wire). */
     public static function withBcc(string $message, array $bcc): string
     {
-        return $bcc === [] ? $message : 'Bcc: ' . implode(', ', $bcc) . "\r\n" . $message;
+        return $bcc === [] ? $message : 'Bcc: ' . implode(",\r\n ", $bcc) . "\r\n" . $message;
     }
 
     public static function textPart(string $subtype, string $text): string
@@ -112,9 +113,9 @@ final class Mime
     {
         $n = $att['name'];
         $ascii = preg_match('/^[\x20-\x7e]*$/', $n) === 1;
-        $disp = 'Content-Disposition: attachment; filename="' . self::encodedWord($n) . '"'
+        $disp = 'Content-Disposition: attachment; filename="' . self::encodedWord($n, fold: false) . '"'
             . ($ascii ? '' : "; filename*=UTF-8''" . rawurlencode($n));
-        return '--' . $boundary . "\r\nContent-Type: " . $att['mime'] . '; name="' . self::encodedWord($n) . "\"\r\n"
+        return '--' . $boundary . "\r\nContent-Type: " . $att['mime'] . '; name="' . self::encodedWord($n, fold: false) . "\"\r\n"
             . $disp . "\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($att['data']), 76, "\r\n");
     }
 
@@ -188,12 +189,26 @@ final class Mime
         return $name === '' ? '<' . $email . '>' : self::encodedWord($name, true) . ' <' . $email . '>';
     }
 
-    public static function encodedWord(string $s, bool $phrase = false): string
+    /**
+     * RFC 2047 encoded word(s) for non-ASCII text. Folded into words of at most 75 characters on separate lines
+     * (RFC 2047 limit; keeps long subjects under the line limit), except inside quoted parameters ($fold false).
+     */
+    public static function encodedWord(string $s, bool $phrase = false, bool $fold = true): string
     {
         if (preg_match('/^[\x20-\x7e]*$/', $s)) {
             return $phrase && preg_match('/[()<>@,;:\\\\".\[\]]/', $s) ? '"' . $s . '"' : $s;
         }
-        return '=?UTF-8?B?' . base64_encode($s) . '?=';
+        if (!$fold || !mb_check_encoding($s, 'UTF-8')) {
+            return '=?UTF-8?B?' . base64_encode($s) . '?=';
+        }
+        $words = [''];
+        foreach (mb_str_split($s) as $ch) {
+            if (strlen(end($words) . $ch) > 45) { // 45 bytes = 60 base64 characters + 12 for =?UTF-8?B??=
+                $words[] = '';
+            }
+            $words[array_key_last($words)] .= $ch;
+        }
+        return implode("\r\n ", array_map(fn ($w) => '=?UTF-8?B?' . base64_encode($w) . '?=', $words));
     }
 
     public static function decodeHeader(?string $s): string

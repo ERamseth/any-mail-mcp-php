@@ -6,7 +6,9 @@ namespace AnyMailMcp\Tests\Integration;
 use AnyMailMcp\Approvals;
 use AnyMailMcp\Config;
 use AnyMailMcp\Crypto;
+use AnyMailMcp\Mail\SendGuard;
 use AnyMailMcp\Tools;
+use AnyMailMcp\UserError;
 use PHPUnit\Framework\TestCase;
 
 /** Safety rules the AI cannot get around: approval for new recipients, hourly limit, bulk and permanent deletion. */
@@ -122,6 +124,88 @@ final class SafetyTest extends TestCase
         $out = $tools->outbox()->sendApproved($tools->mail()->account(self::A), $item);
         $this->assertTrue($out['sent']);
         $this->assertSame(0, $tools->call('list_messages', ['account' => self::A, 'folder' => 'Drafts'])['total_matches'], 'draft removed');
+    }
+
+    public function testMailPutIntoSentDoesNotUnlockARecipient(): void
+    {
+        $ai = $this->ai();
+        $d = $ai->call('save_draft', ['account' => self::A, 'to' => 'x@evil.test', 'subject' => 'Plan', 'body' => 'x']);
+        $r = $ai->call('move_messages', ['account' => self::A, 'folder' => 'Drafts', 'uid' => $d['uid'], 'target_folder' => 'Sent']);
+        $this->assertTrue($r['pending_approval'] ?? false, 'moving into Sent waits for a person');
+        $this->assertSame(1, $ai->call('list_messages', ['account' => self::A, 'folder' => 'Drafts'])['total_matches']);
+
+        // Even when such mail gets there (a person or another mail program moved it), neither a draft
+        // nor someone else's message counts as "written to before".
+        $this->approved()->call('move_messages', ['account' => self::A, 'folder' => 'Drafts', 'uid' => $d['uid'], 'target_folder' => 'Sent']);
+        TestEnv::append('alice', 'Sent', "From: mallory@evil.test\r\nTo: x@evil.test\r\nSubject: Hi\r\n"
+            . "Date: Thu, 17 Dec 2026 10:00:00 +0000\r\n\r\nx\r\n");
+        $r = $ai->call('send_message', ['account' => self::A, 'to' => 'x@evil.test', 'subject' => 'Plan', 'body' => 'x']);
+        $this->assertTrue($r['pending_approval'] ?? false);
+    }
+
+    public function testPublicProviderDomainIsNotTrusted(): void
+    {
+        $mail = $this->approved()->mail();
+        $guard = new SendGuard($this->cfg, $mail, ['id' => 'admin', 'name' => null, 'app' => null], 'https://x');
+        $acc = $mail->account(self::A);
+        $this->assertSame([], $guard->check($acc, ['bob@example.test'])['new'], 'company domain: colleague');
+        $this->assertSame(['bob@gmail.com'], $guard->check(['email' => 'alice@gmail.com'] + $acc, ['bob@gmail.com'])['new']);
+    }
+
+    public function testApprovalChecksTheSendPermissionAgain(): void
+    {
+        $this->ai()->call('send_message', ['account' => self::A, 'to' => self::STRANGER, 'subject' => 'Later', 'body' => 'x']);
+        $item = (new Approvals($this->dir))->list()[0];
+        $acc = $this->cfg->get('accounts');
+        $acc[self::A]['permissions']['send'] = false; // switched off while the e-mail waited
+        $this->cfg->set('accounts', $acc);
+        $this->cfg->save();
+        $tools = $this->approved();
+        $this->expectException(UserError::class);
+        $tools->outbox()->sendApproved($tools->mail()->account(self::A), $item);
+    }
+
+    public function testOnlyRealDraftsAreDeletedWhenReplacedOrSent(): void
+    {
+        $this->safety(['approval' => 'never']);
+        $ai = $this->ai();
+        // A message without the \Draft flag in Drafts (the AI can no longer move one there itself).
+        $uid = TestEnv::append('alice', 'Drafts', "From: alice@example.test\r\nTo: bob@example.test\r\nSubject: Keep me\r\n"
+            . "Date: Thu, 17 Dec 2026 10:00:00 +0000\r\n\r\nx\r\n");
+        $r = $ai->call('save_draft', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'New', 'body' => 'x', 'replace_uid' => $uid]);
+        $this->assertFalse($r['replaced_draft_removed']);
+        $s = $ai->call('send_draft', ['account' => self::A, 'uid' => $uid]);
+        $this->assertTrue($s['sent']);
+        $this->assertFalse($s['draft_removed']);
+        $this->assertSame(1, $ai->call('list_messages', ['account' => self::A, 'folder' => 'Drafts', 'subject' => 'Keep me'])['total_matches']);
+    }
+
+    public function testFailedSendDoesNotUseUpTheHourlyLimit(): void
+    {
+        $this->safety(['approval' => 'never', 'max_per_hour' => 1]);
+        $mail = ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Hi', 'body' => 'x'];
+        $port = fn (int $p) => $this->cfg->set('accounts', array_replace_recursive($this->cfg->get('accounts'), [self::A => ['smtp' => ['port' => $p]]]));
+        $good = $this->cfg->get('accounts')[self::A]['smtp']['port'];
+        $port(1);
+        $this->cfg->save();
+        $r = $this->ai()->call('send_message', $mail);
+        $this->assertFalse($r['sent']);
+        $this->assertArrayNotHasKey('pending_approval', $r);
+        $port($good);
+        $this->cfg->save();
+        $this->assertTrue($this->ai()->call('send_message', $mail)['sent'], 'the failed attempt gave its slot back');
+        $this->assertTrue($this->ai()->call('send_message', $mail)['pending_approval'] ?? false, 'limit of 1 reached');
+    }
+
+    public function testParallelSendsCannotPassTheHourlyLimit(): void
+    {
+        $this->safety(['approval' => 'never', 'max_per_hour' => 1]);
+        $mail = $this->approved()->mail();
+        $acc = $mail->account(self::A);
+        $request = fn () => new SendGuard($this->cfg, $mail, ['id' => 'admin', 'name' => null, 'app' => null], 'https://x');
+        // Two requests check before either has sent: the first takes the last slot.
+        $this->assertNull($request()->check($acc, ['bob@example.test'])['reason']);
+        $this->assertStringContainsString('last hour', (string) $request()->check($acc, ['bob@example.test'])['reason']);
     }
 
     public function testBulkAndPermanentDeletionWait(): void

@@ -47,7 +47,7 @@ final class Approvals
     {
         $file = $this->file($id);
         $item = $file === null ? null : $this->load($file);
-        if ($item === null || !@unlink($file)) {
+        if ($item === null || !(new FileStore($file))->delete()) {
             return null;
         }
         return $item;
@@ -57,7 +57,7 @@ final class Approvals
     {
         $file = $this->file($id);
         if ($file !== null) {
-            @unlink($file);
+            (new FileStore($file))->delete();
         }
     }
 
@@ -93,7 +93,7 @@ final class Approvals
     {
         $item = (new FileStore($file))->transaction(fn (array &$d) => $d);
         if (($item['expires'] ?? 0) < time()) {
-            @unlink($file);
+            (new FileStore($file))->delete();
             return null;
         }
         return $item === [] ? null : $item;
