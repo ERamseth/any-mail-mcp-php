@@ -51,7 +51,7 @@ final class SendGuard
     {
         $s = $acc['safety'];
         $email = $acc['email'];
-        $known = $this->known->transaction(fn (array &$d) => $d['known'][$email] ?? []);
+        $known = $this->known->read()['known'][$email] ?? [];
         $new = [];
         if ($s['approval'] !== 'never') {
             $inSent = []; // address => found in the Sent folder
@@ -123,23 +123,25 @@ final class SendGuard
     public function holdMessage(array $acc, string $stored, array $recipients, array $new, string $reason, ?array $draft): array
     {
         $summary = self::summarize($stored);
-        $id = (new Approvals($this->cfg->dataDir))->add([
-            'user' => (string) ($this->who['id'] ?? ''), 'user_name' => $this->who['name'] ?? null, 'app' => $this->who['app'] ?? 'App',
-            'account' => $acc['email'], 'kind' => 'send', 'reason' => $reason, 'summary' => $summary,
-            'message' => $stored, 'recipients' => array_values($recipients), 'new_recipients' => $new, 'draft' => $draft,
-        ]);
+        $id = $this->queue($acc, 'send', $reason, ['summary' => $summary,
+            'message' => $stored, 'recipients' => array_values($recipients), 'new_recipients' => $new, 'draft' => $draft]);
         return $this->pending($acc, $id, $reason) + ['to' => $summary['to'], 'subject' => $summary['subject']];
     }
 
     /** Puts a tool call (bulk move, bulk or permanent delete) into the approval queue. */
     public function holdTool(array $acc, string $tool, array $args, string $reason, string $description): array
     {
-        $id = (new Approvals($this->cfg->dataDir))->add([
-            'user' => (string) ($this->who['id'] ?? ''), 'user_name' => $this->who['name'] ?? null, 'app' => $this->who['app'] ?? 'App',
-            'account' => $acc['email'], 'kind' => 'tool', 'reason' => $reason, 'tool' => $tool, 'args' => $args,
-            'summary' => ['description' => $description],
-        ]);
+        $id = $this->queue($acc, 'tool', $reason, ['tool' => $tool, 'args' => $args, 'summary' => ['description' => $description]]);
         return $this->pending($acc, $id, $reason);
+    }
+
+    /** Adds an approval item with who asked for it; returns its id. */
+    private function queue(array $acc, string $kind, string $reason, array $fields): string
+    {
+        return (new Approvals($this->cfg->dataDir))->add([
+            'user' => (string) ($this->who['id'] ?? ''), 'user_name' => $this->who['name'] ?? null, 'app' => $this->who['app'] ?? 'App',
+            'account' => $acc['email'], 'kind' => $kind, 'reason' => $reason,
+        ] + $fields);
     }
 
     private function pending(array $acc, string $id, string $reason): array
@@ -202,7 +204,7 @@ final class SendGuard
             foreach (['to', 'cc'] as $field) {
                 $uids = array_slice($im->search($sent, [$field => $address]), 0, 3);
                 foreach ($im->fetchMany($sent, $uids, false) as $m) {
-                    if (in_array('\\draft', array_map('strtolower', $m->flags()), true)
+                    if (Imap::hasFlag($m, '\\draft')
                         || strcasecmp((string) $m->from()?->email(), $acc['email']) !== 0) {
                         continue;
                     }

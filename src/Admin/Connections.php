@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace AnyMailMcp\Admin;
 
+use AnyMailMcp\OAuth;
 use AnyMailMcp\Users;
 
 /**
@@ -42,13 +43,9 @@ final class Connections
                     $ui->session->flash('ok', 'Token deleted.');
                     break;
                 case 'create_token':
-                    $newToken = 'amm_' . bin2hex(random_bytes(24));
-                    $name = mb_substr(trim($ui->post('name')), 0, 60) ?: 'token';
                     $days = (int) $ui->post('days');
-                    $expires = in_array($days, [30, 90, 365], true) ? time() + $days * 86400 : 0;
-                    $this->updateTokens(function (array &$t) use ($newToken, $name, $me, $expires): void {
-                        $t[hash('sha256', $newToken)] = ['name' => $name, 'created' => time(), 'user' => $me, 'expires' => $expires];
-                    });
+                    $newToken = OAuth::createApiToken($ui->cfg, mb_substr(trim($ui->post('name')), 0, 60) ?: 'token', $me,
+                        in_array($days, [30, 90, 365], true) ? time() + $days * 86400 : 0);
                     break;
                 case 'manual_client':
                     [$manual, $manualError] = $this->manualClient(trim($ui->post('callback')));

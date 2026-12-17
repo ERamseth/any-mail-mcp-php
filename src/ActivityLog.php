@@ -43,7 +43,7 @@ final class ActivityLog
     /** @return list<array> newest first */
     public function recent(?string $account = null, bool $changesOnly = false, int $limit = 200, ?string $user = null): array
     {
-        $all = $this->store->transaction(fn (array &$d) => $d['entries'] ?? []);
+        $all = $this->store->read()['entries'] ?? [];
         $out = [];
         for ($i = count($all) - 1; $i >= 0 && count($out) < $limit; $i--) {
             $e = $all[$i] + ['user' => null];
@@ -59,7 +59,7 @@ final class ActivityLog
     public function lastUse(): array
     {
         $out = [];
-        foreach ($this->store->transaction(fn (array &$d) => $d['entries'] ?? []) as $e) {
+        foreach (($this->store->read()['entries'] ?? []) as $e) {
             if ($e['account'] !== null && $e['error'] === null) {
                 $out[$e['account']] = $e['t'];
             }

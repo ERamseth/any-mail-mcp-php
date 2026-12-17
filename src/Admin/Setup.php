@@ -53,7 +53,7 @@ final class Setup
 
         // Double-submit token: the setup form has no session yet.
         $token = bin2hex(random_bytes(16));
-        setcookie(self::COOKIE, $token, ['path' => Http::basePath() . '/', 'secure' => Http::isHttps($ui->cfg), 'httponly' => true, 'samesite' => 'Strict']);
+        Http::setCookie($ui->cfg, self::COOKIE, $token);
         $ui->page('Set up any-mail-mcp', 'setup', [
             'checks' => $checks, 'ready' => $ready, 'error' => $error, 'token' => $token, 'minutesLeft' => (int) ceil($left / 60),
             'name' => $ui->post('name'), 'login' => $ui->post('login'),

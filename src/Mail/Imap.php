@@ -32,7 +32,6 @@ final class Imap
     /** @var array<string, FolderInterface> folders already looked up on the server, by UTF-8 name */
     private array $folderObjects = [];
 
-    /** @param array $account normalized account with decrypted imap password */
     /** Names that mark a special folder when the server flags none, in order of preference. */
     private const SPECIAL_NAMES = [
         'sent' => ['Sent', 'Sent Items', 'Sent Messages', 'Gesendet', 'Gesendete Elemente', 'Gesendete Objekte', 'Envoyés', '[Gmail]/Sent Mail'],
@@ -41,6 +40,7 @@ final class Imap
         'junk' => ['Spam', 'Junk', 'Junk E-mail', '[Gmail]/Spam'],
     ];
 
+    /** @param array $account normalized account with decrypted imap password */
     public function __construct(private readonly array $account)
     {
     }
@@ -171,11 +171,9 @@ final class Imap
             $byLower[strtolower($f['name'])][] = $f['name'];
         }
         $matches = [];
-        foreach (self::SPECIAL_NAMES[$kind] ?? [] as $c) {
-            foreach ([$c, 'INBOX.' . $c, 'INBOX/' . $c] as $n) {
-                foreach ($byLower[strtolower($n)] ?? [] as $match) {
-                    $matches[] = $match;
-                }
+        foreach (self::candidates($kind) as $n) {
+            foreach ($byLower[$n] ?? [] as $match) {
+                $matches[] = $match;
             }
         }
         $matches = array_values(array_unique($matches));
@@ -188,17 +186,22 @@ final class Imap
      */
     public static function specialKindOf(string $name): ?string
     {
-        $name = strtolower($name);
-        foreach (self::SPECIAL_NAMES as $kind => $candidates) {
-            foreach ($candidates as $c) {
-                foreach ([$c, 'INBOX.' . $c, 'INBOX/' . $c] as $n) {
-                    if ($name === strtolower($n)) {
-                        return $kind;
-                    }
-                }
+        foreach (array_keys(self::SPECIAL_NAMES) as $kind) {
+            if (in_array(strtolower($name), self::candidates($kind), true)) {
+                return $kind;
             }
         }
         return null;
+    }
+
+    /** @return list<string> lower-case names marking a $kind folder, in order of preference */
+    private static function candidates(string $kind): array
+    {
+        $names = [];
+        foreach (self::SPECIAL_NAMES[$kind] ?? [] as $c) {
+            array_push($names, strtolower($c), strtolower('INBOX.' . $c), strtolower('INBOX/' . $c));
+        }
+        return $names;
     }
 
     public function requireSpecial(string $kind): string
@@ -283,12 +286,8 @@ final class Imap
         if ($uids === []) {
             return [];
         }
-        $msgs = $this->folder($folder)->messages()->withHeaders()->withFlags()->withSize()->uid($uids)->get();
-        $by = [];
-        foreach ($msgs as $m) {
-            $by[$m->uid()] = $this->summary($m);
-        }
-        return array_values(array_filter(array_map(fn ($u) => $by[$u] ?? null, $uids)));
+        $by = $this->fetchMany($folder, $uids, false);
+        return array_values(array_map(fn ($u) => $this->summary($by[$u]), array_filter($uids, fn ($u) => isset($by[$u]))));
     }
 
     public function fetch(string $folder, int $uid, bool $structure = true): MessageInterface
@@ -324,16 +323,15 @@ final class Imap
 
     public function summary(MessageInterface $m): array
     {
-        $flags = array_map('strtolower', $m->flags());
         return [
             'uid' => $m->uid(),
             'subject' => Visible::cleanText((string) $m->subject())[0],
             'from' => Visible::cleanText(self::fmt($m->from()))[0],
             'to' => implode(', ', array_map([self::class, 'fmt'], $m->to())),
             'date' => $m->date()?->toRfc2822String() ?? '',
-            'seen' => in_array('\\seen', $flags, true),
-            'flagged' => in_array('\\flagged', $flags, true),
-            'answered' => in_array('\\answered', $flags, true),
+            'seen' => self::hasFlag($m, '\\seen'),
+            'flagged' => self::hasFlag($m, '\\flagged'),
+            'answered' => self::hasFlag($m, '\\answered'),
             'size_bytes' => (int) $m->size(),
         ];
     }
@@ -411,17 +409,20 @@ final class Imap
     /** Whether the message carries the \Draft flag (set by mail programs on drafts, never by our tools on other mail). */
     public function isDraft(string $folder, int $uid): bool
     {
-        return in_array('\\draft', array_map('strtolower', $this->fetch($folder, $uid, false)->flags()), true);
+        return self::hasFlag($this->fetch($folder, $uid, false), '\\draft');
     }
 
-    /** Complete raw message (header + body), e.g. to send a stored draft as is. */
-    public function raw(string $folder, int $uid): string
+    /** Whether the message carries the flag (lower case, e.g. '\\draft'); flags compare case-insensitively. */
+    public static function hasFlag(MessageInterface $m, string $flag): bool
     {
-        $m = $this->folder($folder)->messages()->withHeaders()->withBody()->find($uid);
-        if ($m === null) {
-            throw new UserError('Message UID ' . $uid . ' not found in "' . $folder . '"');
-        }
-        return (string) $m;
+        return in_array($flag, array_map('strtolower', $m->flags()), true);
+    }
+
+    /** The complete message (header + body, as a string via (string)) with its flags, e.g. to send a stored draft as is. */
+    public function raw(string $folder, int $uid): MessageInterface
+    {
+        return $this->folder($folder)->messages()->withHeaders()->withFlags()->withBody()->find($uid)
+            ?? throw new UserError('Message UID ' . $uid . ' not found in "' . $folder . '"');
     }
 
     /** @param array<string, bool> $flags seen/flagged/answered => set or clear */

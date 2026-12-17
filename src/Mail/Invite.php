@@ -74,9 +74,9 @@ final class Invite
         ];
     }
 
-    public static function public(?array $i): ?array
+    public static function public(array $i): array
     {
-        return $i === null ? null : array_filter($i, fn ($k) => $k[0] !== '_', ARRAY_FILTER_USE_KEY);
+        return array_filter($i, fn ($k) => $k[0] !== '_', ARRAY_FILTER_USE_KEY);
     }
 
     /** METHOD:REPLY with the attendee's PARTSTAT (ACCEPTED, DECLINED, TENTATIVE). */

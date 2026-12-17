@@ -91,7 +91,7 @@ final class Approvals
     /** The item stored in $file; null (and the file removed) when it has expired. */
     private function load(string $file): ?array
     {
-        $item = (new FileStore($file))->transaction(fn (array &$d) => $d);
+        $item = (new FileStore($file))->read();
         if (($item['expires'] ?? 0) < time()) {
             (new FileStore($file))->delete();
             return null;

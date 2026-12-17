@@ -84,9 +84,10 @@ final class Outbox
         $im = $this->mail->imap($acc);
         $drafts = $im->requireSpecial('drafts');
         $folder ??= $drafts;
-        $raw = $im->raw($folder, $uid);
+        $m = $im->raw($folder, $uid);
+        $raw = (string) $m;
         // Only a real draft is removed after sending; any other message it was pointed at stays where it is.
-        $removable = strcasecmp($folder, $drafts) === 0 && $im->isDraft($folder, $uid);
+        $removable = strcasecmp($folder, $drafts) === 0 && Imap::hasFlag($m, '\\draft');
         [$head, $body] = array_pad(preg_split('/\r?\n\r?\n/', $raw, 2), 2, '');
         $lines = preg_split('/\r?\n(?![ \t])/', rtrim($head)) ?: [];
         $h = Mime::parseHeaders($head);
@@ -102,7 +103,6 @@ final class Outbox
         if ($rcpt === []) {
             throw new UserError('Draft has no recipients');
         }
-        $wire = [];
         $stored = [];
         $hasId = false;
         $skip = ['date', 'x-uniform-type-identifier', 'x-apple-mail-remote-attachments', 'x-apple-base-url',
@@ -114,17 +114,14 @@ final class Outbox
             }
             $hasId = $hasId || $name === 'message-id';
             $stored[] = $l;
-            if ($name !== 'bcc') {
-                $wire[] = $l;
-            }
         }
         $add = ['Date: ' . date(DATE_RFC2822)];
         if (!$hasId) {
             $add[] = 'Message-ID: ' . Mime::messageId($acc['email']);
         }
         $body = str_replace(["\r\n", "\n"], ["\n", "\r\n"], $body);
-        $r = $this->deliver($acc, implode("\r\n", array_merge($wire, $add)) . "\r\n\r\n" . $body, $rcpt,
-            implode("\r\n", array_merge($stored, $add)) . "\r\n\r\n" . $body, $removable ? ['folder' => $folder, 'uid' => $uid] : null);
+        $message = implode("\r\n", array_merge($stored, $add)) . "\r\n\r\n" . $body;
+        $r = $this->deliver($acc, Mime::withoutBcc($message), $rcpt, $message, $removable ? ['folder' => $folder, 'uid' => $uid] : null);
         if ($r['sent'] === true && !$removable) {
             $r['draft_removed'] = false;
             $r['note'] = 'The message was kept in ' . $folder . ' because it is not a draft in the Drafts folder.';

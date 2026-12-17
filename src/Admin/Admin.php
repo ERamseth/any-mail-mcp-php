@@ -191,7 +191,7 @@ final class Admin
         $all = $ui->users->all();
         $person = $ui->personFilter($all);
         $changes = ($_GET['changes'] ?? '') === '1';
-        $names = array_map(fn ($u) => $u['name'], $all);
+        $names = $ui->userNames();
         $entries = (new ActivityLog($ui->cfg->dataDir))->recent($account, $changes, 300, $person);
         $others = array_filter($entries, fn ($x) => ($x['user'] ?? null) !== null && $x['user'] !== $ui->userId()) !== [];
         $ui->page('Activity', 'activity', [
@@ -208,7 +208,7 @@ final class Admin
         $all = $ui->users->all();
         $person = $ui->personFilter($all);
         $s = (new \AnyMailMcp\Stats($ui->cfg->dataDir))->summary($days, $person);
-        $names = array_map(fn ($u) => $u['name'], $all);
+        $names = $ui->userNames();
         $ui->page('Statistics', 'stats', [
             's' => $s, 'days' => $days, 'person' => $person,
             'names' => $names + $s['names'],

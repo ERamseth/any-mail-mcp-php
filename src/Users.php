@@ -83,13 +83,13 @@ final class Users
         return filter_var($login, FILTER_VALIDATE_EMAIL) || $login === self::LEGACY_ADMIN ? null : 'Please enter a valid e-mail address.';
     }
 
-    /** Creates a person; returns [id, invite token] (token null when a password is given). */
     /** The person a stored record (token, session, client grant) belongs to; old records without one belong to the first admin. */
     public static function ownerOf(array $record): string
     {
         return (string) ($record['user'] ?? self::LEGACY_ADMIN);
     }
 
+    /** Creates a person; returns [id, invite token] (token null when a password is given). */
     public function create(string $name, string $login, string $role, array $mailboxes, ?string $password = null): array
     {
         $login = strtolower(trim($login));
@@ -219,7 +219,6 @@ final class Users
         return array_keys(array_filter($this->all(), fn ($u) => in_array($mailbox, $u['mailboxes'], true)));
     }
 
-    /** @return list<string> mailboxes a person may use (only those that still exist) */
     /**
      * The mailboxes a person may use, out of $accounts (keyed by e-mail).
      * @param array<string, array> $accounts
@@ -230,6 +229,7 @@ final class Users
         return array_intersect_key($accounts, array_flip($user['mailboxes'] ?? []));
     }
 
+    /** @return list<string> mailboxes a person may use (only those that still exist) */
     public function mailboxesOf(array $user): array
     {
         return array_values(array_intersect($user['mailboxes'], array_keys($this->cfg->accounts())));

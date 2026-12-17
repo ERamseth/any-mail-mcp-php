@@ -46,7 +46,7 @@ final class UpdateCheck
     /** @return array{checked: int, latest: ?array, error: ?string} */
     public function state(): array
     {
-        return $this->store->transaction(fn (array &$d) => $d) + ['checked' => 0, 'latest' => null, 'error' => null];
+        return $this->store->read() + ['checked' => 0, 'latest' => null, 'error' => null];
     }
 
     /** Asks GitHub now and stores the answer. */
@@ -59,11 +59,9 @@ final class UpdateCheck
         } catch (Throwable $e) {
             $error = mb_substr($e->getMessage(), 0, 200);
         }
-        $state = ['checked' => time(), 'latest' => $latest ?? ($this->state()['latest'] ?? null), 'error' => $error];
-        $this->store->transaction(function (array &$d) use ($state): void {
-            $d = $state;
+        return $this->store->transaction(function (array &$d) use ($latest, $error): array {
+            return $d = ['checked' => time(), 'latest' => $latest ?? ($d['latest'] ?? null), 'error' => $error];
         });
-        return $state;
     }
 
     /** @return array{version: string, url: string, date: ?string} */

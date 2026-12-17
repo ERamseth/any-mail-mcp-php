@@ -15,11 +15,12 @@ final class AttachmentReader
 {
     private const TEXT_LIMIT = 100_000;
     private const IMAGE_EDGE = 1568;
+    private const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
     public static function isImage(string $name, string $mime): bool
     {
         return in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png', 'gif', 'webp'], true)
-            || in_array($mime, ['image/jpeg', 'image/png', 'image/gif', 'image/webp'], true);
+            || in_array($mime, self::IMAGE_MIMES, true);
     }
 
     public static function text(string $data, string $name): array
@@ -28,17 +29,16 @@ final class AttachmentReader
         if ($ext === 'pdf') {
             return self::pdf($data);
         }
-        if (in_array($ext, ['txt', 'csv', 'tsv', 'json', 'log', 'md', 'xml', 'ics', 'vcf', 'eml', 'html', 'htm'], true)) {
-            if ($ext === 'eml') {
-                return self::eml($data);
-            }
+        if ($ext === 'eml') {
+            return self::eml($data);
+        }
+        if (in_array($ext, ['txt', 'csv', 'tsv', 'json', 'log', 'md', 'xml', 'ics', 'vcf', 'html', 'htm'], true)) {
             if (!mb_check_encoding($data, 'UTF-8')) {
                 $data = mb_convert_encoding($data, 'UTF-8', 'Windows-1252');
             }
             if ($ext === 'html' || $ext === 'htm') {
                 // Only what a reader of the page sees: text hidden with styles is how instructions get smuggled in.
-                $v = Visible::body('', $data);
-                return self::ok($v['text']) + ($v['warnings'] !== [] ? ['safety_warnings' => $v['warnings']] : []);
+                return self::okVisible('', Visible::body('', $data));
             }
             return self::ok($data);
         }
@@ -64,7 +64,13 @@ final class AttachmentReader
         } catch (Throwable) {
             return ['text_status' => 'eml_parse_failed'];
         }
-        return self::ok($head . "\n" . $v['text']) + ($v['warnings'] !== [] ? ['safety_warnings' => $v['warnings']] : []);
+        return self::okVisible($head . "\n", $v);
+    }
+
+    /** @param array{text: string, warnings: list<string>} $v what Visible::body kept, after $prefix */
+    private static function okVisible(string $prefix, array $v): array
+    {
+        return self::ok($prefix . $v['text']) + ($v['warnings'] !== [] ? ['safety_warnings' => $v['warnings']] : []);
     }
 
     private static function ok(string $text): array
@@ -127,15 +133,19 @@ final class AttachmentReader
                 }
                 return new DOMXPath($d);
             };
+            // All text runs (<t>) below a node, joined.
+            $texts = function (DOMXPath $x, \DOMNode $node): string {
+                $s = '';
+                foreach ($x->query('.//*[local-name()="t"]', $node) as $t) {
+                    $s .= $t->textContent;
+                }
+                return $s;
+            };
             $out = '';
             if ($ext === 'docx') {
                 $x = $xml('word/document.xml') ?? throw new UserError('Not a Word document');
                 foreach ($x->query('//*[local-name()="p"]') as $p) {
-                    $line = '';
-                    foreach ($x->query('.//*[local-name()="t"]', $p) as $t) {
-                        $line .= $t->textContent;
-                    }
-                    $out .= $line . "\n";
+                    $out .= $texts($x, $p) . "\n";
                     if (strlen($out) > 400_000) {
                         break;
                     }
@@ -144,11 +154,7 @@ final class AttachmentReader
                 $strings = [];
                 if ($x = $xml('xl/sharedStrings.xml')) {
                     foreach ($x->query('//*[local-name()="si"]') as $si) {
-                        $v = '';
-                        foreach ($x->query('.//*[local-name()="t"]', $si) as $t) {
-                            $v .= $t->textContent;
-                        }
-                        $strings[] = $v;
+                        $strings[] = $texts($x, $si);
                     }
                 }
                 for ($i = 0; $i < $z->numFiles; $i++) {
@@ -165,10 +171,7 @@ final class AttachmentReader
                             if ($c->getAttribute('t') === 's') {
                                 $v = $strings[(int) $v] ?? '';
                             } elseif ($c->getAttribute('t') === 'inlineStr') {
-                                $v = '';
-                                foreach ($x->query('.//*[local-name()="t"]', $c) as $t) {
-                                    $v .= $t->textContent;
-                                }
+                                $v = $texts($x, $c);
                             }
                             $f = $x->evaluate('string(./*[local-name()="f"])', $c);
                             $cells[] = $c->getAttribute('r') . ': ' . $v . ($f !== '' ? ' [formula: ' . $f . ']' : '');
@@ -197,18 +200,16 @@ final class AttachmentReader
     {
         $info = @getimagesizefromstring($data);
         $mime = $info['mime'] ?? '';
-        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/gif', 'image/webp'], true)) {
+        if (!in_array($mime, self::IMAGE_MIMES, true)) {
             throw new UserError('Unsupported or invalid image (JPEG, PNG, GIF and WebP are supported; HEIC is not)');
         }
         [$w, $h] = $info;
         $needsResize = $w > self::IMAGE_EDGE || $h > self::IMAGE_EDGE || strlen($data) > 1_500_000;
-        if (!$needsResize) {
-            return ['image_mime' => $mime, 'width' => $w, 'height' => $h, 'image_data' => base64_encode($data)];
+        $canResize = function_exists('imagecreatefromstring');
+        if ($needsResize && !$canResize && strlen($data) > 2_000_000) {
+            throw new UserError('Image is larger than 2 MB and this server cannot resize images (PHP gd extension missing)');
         }
-        if (!function_exists('imagecreatefromstring')) {
-            if (strlen($data) > 2_000_000) {
-                throw new UserError('Image is larger than 2 MB and this server cannot resize images (PHP gd extension missing)');
-            }
+        if (!$needsResize || !$canResize) {
             return ['image_mime' => $mime, 'width' => $w, 'height' => $h, 'image_data' => base64_encode($data)];
         }
         if ($w * $h > 50_000_000) {

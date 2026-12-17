@@ -7,8 +7,8 @@ use RuntimeException;
 
 /**
  * Small JSON key/value store in one file, guarded by "<?php exit; ?>" so the file reveals nothing
- * when requested over HTTP. Every access is an exclusive, locked read-modify-write transaction
- * (the lock is a separate "<file>.lock"). The file is only rewritten when the data changed, and
+ * when requested over HTTP. Every change is an exclusive, locked read-modify-write transaction
+ * (the lock is a separate "<file>.lock"); read() is for reading only. The file is only rewritten when the data changed, and
  * then replaced as a whole (temp file + rename), so a failed write never leaves half a file.
  */
 final class FileStore
@@ -39,8 +39,7 @@ final class FileStore
                 throw new RuntimeException('Storage lock failed');
             }
             $stored = is_file($this->file) ? (string) file_get_contents($this->file) : '';
-            $raw = str_starts_with($stored, self::GUARD) ? substr($stored, strlen(self::GUARD)) : $stored;
-            $data = trim($raw) === '' ? [] : json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+            $data = self::decode($stored);
             $result = $fn($data);
             $out = self::GUARD . json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
             if ($out === $stored || ($stored === '' && $data === [])) {
@@ -52,6 +51,21 @@ final class FileStore
             flock($h, LOCK_UN);
             fclose($h);
         }
+    }
+
+    /**
+     * The stored data, for reading only. Takes no lock: a write replaces the file in one step,
+     * so a reader sees either the old or the new data, never half of it.
+     */
+    public function read(): array
+    {
+        return self::decode(is_file($this->file) ? (string) @file_get_contents($this->file) : '');
+    }
+
+    private static function decode(string $stored): array
+    {
+        $raw = str_starts_with($stored, self::GUARD) ? substr($stored, strlen(self::GUARD)) : $stored;
+        return trim($raw) === '' ? [] : json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
     }
 
     /** Removes the store; false if it was not there (or another request removed it first). */
