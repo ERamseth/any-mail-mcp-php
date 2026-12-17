@@ -53,6 +53,7 @@ final class ApprovalsPage
         $approver = $ui->user()['name'] ?? 'someone';
         $isSend = $item['kind'] === 'send';
         $error = null;
+        $changed = null;
         $r = [];
         try {
             if ($requester === null) {
@@ -65,6 +66,8 @@ final class ApprovalsPage
                 $guard = new SendGuard($ui->cfg, $tools->mail(), ['id' => $item['user'], 'name' => null, 'app' => null], $ui->base);
                 $r = $tools->outbox()->sendApproved($acc, $item, $guard);
                 $error = Outbox::failure($r);
+            } elseif (($changed = $tools->heldChanged($item)) !== null) {
+                $error = $changed;
             } else {
                 $r = $tools->call($item['tool'], $item['args']);
             }
@@ -81,6 +84,10 @@ final class ApprovalsPage
             // The server may well have delivered it: putting it back would invite sending it twice.
             $ui->session->flash('warn', 'Unclear whether the e-mail went out (' . $error . '). Do not send it again before checking '
                 . 'the Sent folder or asking the recipient. It was removed from the approvals.');
+            return;
+        }
+        if ($changed !== null) {
+            $ui->session->flash('err', $changed); // not kept: it would never match again
             return;
         }
         if ($error !== null) {

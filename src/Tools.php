@@ -164,7 +164,6 @@ final class Tools
         }
 
         $m = $this->mail;
-        $o = $this->outbox;
         $acc = $m->account((string) $args['account']);
         $folder = (string) ($args['folder'] ?? 'INBOX');
         // Resolve before approvals so the queued action and permanent-delete checks use the real folder.
@@ -174,12 +173,25 @@ final class Tools
         if ($name === 'move_messages') {
             $args['target_folder'] = $m->imap($acc)->resolveFolderName($args['target_folder']);
         }
-        $bool = fn (string $k) => isset($args[$k]) ? (bool) $args[$k] : null;
-
         if ($this->guard !== null && ($held = $this->holdBulk($name, $acc, $folder, $args)) !== null) {
             return $held;
         }
 
+        try {
+            return $this->run($name, $acc, $folder, $args);
+        } catch (UserError $e) {
+            if ($name === 'move_messages' || $name === 'delete_messages') {
+                $this->guard?->releaseBulk($acc['email']); // refused before anything was moved: it does not count
+            }
+            throw $e;
+        }
+    }
+
+    private function run(string $name, array $acc, string $folder, array $args): array
+    {
+        $m = $this->mail;
+        $o = $this->outbox;
+        $bool = fn (string $k) => isset($args[$k]) ? (bool) $args[$k] : null;
         return match ($name) {
             'list_folders' => $m->listFolders($acc, $bool('with_counts') ?? false),
             'list_messages' => $m->listMessages($acc, $folder, $this->filters($args), (int) ($args['limit'] ?? 20), (int) ($args['offset'] ?? 0)),
@@ -202,7 +214,7 @@ final class Tools
         };
     }
 
-    /** Large moves/deletions and permanent deletion wait for a person (see SendGuard). */
+    /** Moving or deleting more messages than the hourly limit, and permanent deletion, wait for a person (see SendGuard). */
     private function holdBulk(string $name, array $acc, string $folder, array $args): ?array
     {
         if (!in_array($name, ['move_messages', 'delete_messages'], true)) {
@@ -223,7 +235,7 @@ final class Tools
         $reason = match (true) {
             $permanent => 'Permanent deletion cannot be undone.',
             $intoProtected => 'Moving messages into ' . $args['target_folder'] . ' changes what counts as sent mail or drafts.',
-            count($uids) > $max => count($uids) . ' messages at once (limit ' . $max . ').',
+            !$this->guard->reserveBulk($acc['email'], count($uids), $max) => 'More than ' . $max . ' messages moved or deleted within an hour.',
             default => null,
         };
         if ($reason === null) {
@@ -238,7 +250,31 @@ final class Tools
             throw new UserError('UID(s) ' . implode(', ', $missing) . ' not found in "' . $folder . '"');
         }
         return $this->guard->holdTool($acc, $name, $args, $reason, $what,
-            array_map(fn ($s) => ['from' => $s['from'], 'subject' => $s['subject'], 'date' => $s['date']], $messages));
+            array_map(fn ($s) => ['from' => $s['from'], 'subject' => $s['subject'], 'date' => $s['date']], $messages),
+            $im->fingerprints($folder, $uids));
+    }
+
+    /**
+     * Why a held move or deletion (an Approvals item) must not run any more, or null. The person approves the messages that
+     * were listed; a folder name and numbers can come to mean other messages while the request waits (folders renamed or made anew).
+     */
+    public function heldChanged(array $item): ?string
+    {
+        $args = (array) ($item['args'] ?? []);
+        $stored = $item['fingerprints'] ?? null;
+        if (!is_array($stored) || !in_array($item['tool'] ?? '', ['move_messages', 'delete_messages'], true)) {
+            return 'This request cannot be checked against the messages it listed (it was made before an update). Ask for it again.';
+        }
+        $folder = (string) ($args['folder'] ?? 'INBOX');
+        try {
+            $now = $this->mail->imap($this->mail->account((string) $item['account']))->fingerprints($folder, $this->uids($args));
+        } catch (UserError) {
+            $now = []; // the folder is gone
+        }
+        ksort($now);
+        ksort($stored);
+        return $stored !== [] && $now === $stored ? null
+            : 'The messages in "' . $folder . '" are no longer the ones this request listed, so nothing was done. Ask for it again.';
     }
 
     private function related(array $acc, string $folder, array $args, bool $forward): array
