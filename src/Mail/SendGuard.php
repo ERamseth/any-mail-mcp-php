@@ -175,9 +175,16 @@ final class SendGuard
         });
     }
 
-    /** Same domain as the mailbox, or on its trusted list. $address is lowercase. */
+    /**
+     * Same domain as the mailbox, or on its trusted list. $address is lowercase.
+     * A domain only counts for a plain address: routing in the part before the @ ("x%evil.com@",
+     * "evil.com!x@", "\"x@evil.com\"@") can make the mail server pass the e-mail on to another domain.
+     */
     private function isTrusted(array $acc, string $address): bool
     {
+        if (substr_count($address, '@') !== 1 || strpbrk($address, '%!"\\') !== false) {
+            return false;
+        }
         $domain = Mime::domain($address);
         if ($domain !== '' && $domain === Mime::domain($acc['email']) && !in_array($domain, self::PUBLIC_DOMAINS, true)) {
             return true; // colleagues on the same (company) domain

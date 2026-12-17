@@ -190,6 +190,23 @@ final class SafetyTest extends TestCase
         $this->assertSame(['bob@gmail.com'], $guard->check(['email' => 'alice@gmail.com'] + $acc, ['bob@gmail.com'])['new']);
     }
 
+    public function testRoutingAddressOnTheOwnDomainIsNotTrusted(): void
+    {
+        $mail = $this->approved()->mail();
+        $guard = new SendGuard($this->cfg, $mail, ['id' => 'admin', 'name' => null, 'app' => null], 'https://x');
+        $acc = $mail->account(self::A);
+        $acc['safety']['trusted'] = ['@partner.test'];
+        $routed = ['eve%evil.test@example.test', 'evil.test!eve@example.test', '"eve@evil.test"@example.test', 'eve%evil.test@partner.test'];
+        foreach ($routed as $address) {
+            $this->assertNotFalse(filter_var($address, FILTER_VALIDATE_EMAIL), $address . ' is a valid address');
+        }
+        $this->assertSame($routed, $guard->check($acc, $routed)['new'], 'each one needs approval');
+        $this->assertSame([], $guard->check($acc, ['bob.b+tag@example.test', 'dan@partner.test'])['new'], 'plain addresses still trusted');
+
+        $r = $this->ai()->call('send_message', ['account' => self::A, 'to' => 'eve%evil.test@example.test', 'subject' => 'Hi', 'body' => 'x']);
+        $this->assertTrue($r['pending_approval'] ?? false);
+    }
+
     public function testApprovalChecksTheSendPermissionAgain(): void
     {
         $this->ai()->call('send_message', ['account' => self::A, 'to' => self::STRANGER, 'subject' => 'Later', 'body' => 'x']);
