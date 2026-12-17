@@ -1,8 +1,4 @@
-<?php /** @var list<array> $items @var array<string, string> $names @var AnyMailMcp\Admin\Ui $ui @var Closure $e */
-$ago = function (int $t): string {
-    $d = time() - $t;
-    return match (true) { $d < 90 => 'just now', $d < 3600 => round($d / 60) . ' min ago', $d < 86400 => round($d / 3600) . ' h ago', default => date('M j, H:i', $t) };
-};
+<?php /** @var list<array> $items @var array<string, string> $names @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $ago */
 $kb = fn (int $b) => $b >= 1048576 ? round($b / 1048576, 1) . ' MB' : max(1, (int) round($b / 1024)) . ' KB';
 ?>
 <p class="muted">Claude or ChatGPT wanted to do these things, but a safety rule of the mailbox asks a person first.
@@ -16,7 +12,7 @@ $kb = fn (int $b) => $b >= 1048576 ? round($b / 1048576, 1) . ' MB' : max(1, (in
 <div class="approval" id="a-<?= $e($it['id']) ?>">
   <div class="approval-head">
     <b><?= $it['kind'] === 'send' ? 'E-mail from ' . $e($it['account']) : $e($s['description']) ?></b>
-    <span class="muted"><?= $e(($names[$it['user']] ?? $it['user_name'] ?? 'Removed person') . ' via ' . $it['app']) ?> · <?= $e($ago((int) $it['created'])) ?></span>
+    <span class="muted"><?= $e(($names[$it['user']] ?? $it['user_name'] ?? 'Removed person') . ' via ' . $it['app']) ?> · <?= $e($ago((int) $it['created'], 'M j, H:i')) ?></span>
   </div>
   <div class="alert warn small-alert">Held back: <?= $e($it['reason']) ?></div>
   <?php if ($it['kind'] === 'send'): ?>

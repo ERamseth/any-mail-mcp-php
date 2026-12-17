@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AnyMailMcp\Admin;
 
 use AnyMailMcp\Account;
+use AnyMailMcp\Http;
 use AnyMailMcp\Mail\Mime;
 use AnyMailMcp\Mail\Signature;
 
@@ -108,7 +109,7 @@ final class Signatures
     /** A first signature to start from: name, mailbox name and logo. */
     private function starter(array $acc): string
     {
-        $e = fn (string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+        $e = Http::e(...);
         $name = (string) ($this->ui->user()['name'] ?? '');
         $html = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#333333">'
             . '<strong>' . $e($name !== '' ? $name : 'Your name') . '</strong><br>' . $e($acc['name'] ?: $acc['email']) . '<br>'

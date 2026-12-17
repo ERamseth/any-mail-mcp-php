@@ -44,7 +44,7 @@ final class Stats
      */
     public function summary(int $days, ?string $onlyUser = null): array
     {
-        $raw = $this->store->transaction(fn (array &$d) => $d);
+        $raw = $this->store->read();
         $out = ['days' => [], 'people' => [], 'apps' => [], 'mailboxes' => [], 'tools' => [], 'names' => $raw['names'] ?? [],
             'totals' => ['actions' => 0, 'reads' => 0, 'writes' => 0, 'sent' => 0, 'changes' => 0, 'failed' => 0, 'people' => 0, 'mailboxes' => 0, 'active_days' => 0]];
         for ($i = $days - 1; $i >= 0; $i--) {

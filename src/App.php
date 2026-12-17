@@ -88,8 +88,9 @@ final class App
         @set_time_limit(120);
         $crypto = new Crypto($cfg->dataDir);
         $user = $who['person'];
-        $log = new ActivityLog($cfg->dataDir);
-        $response = (new McpServer(Tools::create($cfg, $crypto, $base, $user, ['id' => $who['user'], 'name' => $user['name'] ?? null, 'app' => $who['app']]), $log, $who['app'], $who['user'], $user['name'] ?? null))->handle($payload);
+        $requester = ['id' => $who['user'], 'name' => $user['name'] ?? null, 'app' => $who['app']];
+        $tools = Tools::create($cfg, $crypto, $base, $user, $requester);
+        $response = (new McpServer($tools, new ActivityLog($cfg->dataDir), $requester))->handle($payload);
         if ($response === null) {
             http_response_code(202);
             exit;

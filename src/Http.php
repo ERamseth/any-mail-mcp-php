@@ -118,15 +118,27 @@ final class Http
         return (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
     }
 
-    public static function securityHeaders(?Config $cfg = null): void
+    public static function securityHeaders(Config $cfg): void
     {
-        if ($cfg !== null && self::isHttps($cfg) && !self::isLocal()) {
+        if (self::isHttps($cfg) && !self::isLocal()) {
             header('Strict-Transport-Security: max-age=31536000'); // browsers then never try plain HTTP for this site
         }
         header('Cache-Control: no-store');
         header('X-Content-Type-Options: nosniff');
         header('Referrer-Policy: no-referrer');
         header('X-Frame-Options: DENY');
+    }
+
+    /** Sets an HTTP-only, same-site cookie for this installation's path ($expires 0 = until the browser closes). */
+    public static function setCookie(Config $cfg, string $name, string $value, int $expires = 0): void
+    {
+        setcookie($name, $value, [
+            'expires' => $expires,
+            'path' => self::basePath() . '/',
+            'secure' => self::isHttps($cfg),
+            'httponly' => true,
+            'samesite' => 'Strict',
+        ]);
     }
 
     public static function json(mixed $data, int $status = 200, array $headers = []): never

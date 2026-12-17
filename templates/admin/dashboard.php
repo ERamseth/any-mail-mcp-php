@@ -1,11 +1,6 @@
 <?php /** @var string $mcpUrl @var array<string, array> $accounts @var list<string> $mine @var array<string, array> $personal @var array<string, list<string>> $usedBy
- *  @var int $people @var array<string, array> $status @var array<string, int> $lastUse @var bool $connected @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view */
+ *  @var int $people @var array<string, array> $status @var array<string, int> $lastUse @var bool $connected @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $view @var Closure $ago */
 $admin = $ui->isAdmin();
-$ago = function (?int $t): string {
-    if ($t === null) { return 'never'; }
-    $d = time() - $t;
-    return match (true) { $d < 90 => 'just now', $d < 3600 => round($d / 60) . ' min ago', $d < 86400 => round($d / 3600) . ' h ago', default => date('M j', $t) };
-};
 $perm = fn (array $a) => implode(', ', array_keys(array_filter($a['permissions']))) ?: 'read + drafts only';
 $q = fn (string $email) => rawurlencode($email);
 ?>

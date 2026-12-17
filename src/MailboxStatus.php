@@ -19,7 +19,7 @@ final class MailboxStatus
     /** @return array<string, array{ok: bool, checked: int, unseen: ?int, total: ?int, error: ?string}> */
     public function all(): array
     {
-        return $this->store->transaction(fn (array &$d) => $d['mailboxes'] ?? []);
+        return $this->store->read()['mailboxes'] ?? [];
     }
 
     /** Signs in over IMAP and reads the INBOX counters. */

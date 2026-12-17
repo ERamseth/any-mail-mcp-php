@@ -13,6 +13,7 @@ use AnyMailMcp\Mail\Imap;
 use AnyMailMcp\Mail\Smtp;
 use AnyMailMcp\Setup\Autodetect;
 use AnyMailMcp\Setup\ProviderHints;
+use AnyMailMcp\Users;
 use Throwable;
 
 /**
@@ -146,10 +147,16 @@ final class Accounts
 
     private function remove(string $email): never
     {
-        $this->ui->cfg->updateAccount($email, fn () => null);
-        $this->ui->users->setMailboxUsers($email, []);
+        self::removeMailbox($this->ui->cfg, $this->ui->users, $email);
         $this->ui->session->flash('ok', 'Removed ' . $email . '. No mail was deleted.');
         $this->ui->redirect('/admin');
+    }
+
+    /** Removes a mailbox from the settings and from everyone's access (no mail is deleted). */
+    public static function removeMailbox(Config $cfg, Users $users, string $email): void
+    {
+        $cfg->updateAccount($email, fn () => null);
+        $users->setMailboxUsers($email, []);
     }
 
     // ------------------------------------------------------------------ helpers

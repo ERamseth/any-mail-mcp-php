@@ -20,7 +20,6 @@ final class Autodetect
     private const ISPDB = 'https://autoconfig.thunderbird.net/v1.1/';
 
     /** @var list<string> */
-    public array $log = [];
 
     public function detect(string $email): ?array
     {
@@ -116,12 +115,10 @@ final class Autodetect
         $hosts = [];
         $weights = [];
         if (!function_exists('getmxrr') || !@getmxrr($domain, $hosts, $weights) || $hosts === []) {
-            $this->log[] = 'no MX records';
             return null;
         }
         array_multisort($weights, $hosts);
         $host = strtolower(rtrim($hosts[0], '.'));
-        $this->log[] = 'MX: ' . $host;
         $labels = explode('.', $host);
         $n = count($labels);
         if ($n < 2) {
@@ -201,17 +198,14 @@ final class Autodetect
                 CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_USERAGENT => 'any-mail-mcp-php autoconfig']);
             $body = curl_exec($c);
             $code = curl_getinfo($c, CURLINFO_RESPONSE_CODE);
-            $this->log[] = $url . ' → ' . ($body === false ? 'unreachable' : $code);
             return is_string($body) && $code === 200 && strlen($body) < 200_000 ? $body : null;
         }
         if (!ini_get('allow_url_fopen')) {
-            $this->log[] = 'cannot fetch ' . $url . ' (no curl, allow_url_fopen off)';
             return null;
         }
         $body = @file_get_contents($url, false, $ctx, 0, 200_000);
         $headers = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
         $status = (int) (explode(' ', (string) ($headers[0] ?? ''))[1] ?? 0);
-        $this->log[] = $url . ' → ' . ($body === false ? 'unreachable' : $status);
         return $body !== false && $status === 200 ? $body : null;
     }
 }

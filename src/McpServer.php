@@ -12,13 +12,11 @@ final class McpServer
     public const VERSION = '1.0.2';
     private const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
-    /** @param string $app name of the connected app, for the activity log */
+    /** @param array{id: string, name: ?string, app: string} $who the person and connected app, for the activity log */
     public function __construct(
         private readonly Tools $tools,
-        private readonly ?ActivityLog $log = null,
-        private readonly string $app = '',
-        private readonly ?string $user = null,
-        private readonly ?string $userName = null,
+        private readonly ActivityLog $log,
+        private readonly array $who,
     )
     {
     }
@@ -108,12 +106,12 @@ final class McpServer
 
     private function logCall(string $name, array $args, ?array $result, ?string $error): void
     {
-        if ($this->log === null || $name === 'list_accounts') {
+        if ($name === 'list_accounts') {
             return;
         }
         try {
             $account = is_string($args['account'] ?? null) ? strtolower(trim($args['account'])) : null;
-            $this->log->add($this->app, $name, $account, ActivityLog::describe($name, $args, $result), $error, $this->user, $this->userName,
+            $this->log->add($this->who['app'], $name, $account, ActivityLog::describe($name, $args, $result), $error, $this->who['id'], $this->who['name'],
                 ($result['sent'] ?? null) === true);
         } catch (Throwable $e) {
             error_log('any-mail-mcp: activity log: ' . $e->getMessage()); // never fail a tool call because of the log

@@ -67,6 +67,17 @@ final class OAuth
         return 'WWW-Authenticate: Bearer resource_metadata="' . $base . '/.well-known/oauth-protected-resource"';
     }
 
+    /** Stores a new static API token acting as $user ($expires 0 = never) and returns it; only its hash is kept. */
+    public static function createApiToken(Config $cfg, string $name, string $user, int $expires = 0): string
+    {
+        $token = 'amm_' . bin2hex(random_bytes(24));
+        $tokens = (array) $cfg->get('api_tokens', []);
+        $tokens[hash('sha256', $token)] = ['name' => $name, 'created' => time(), 'user' => $user, 'expires' => $expires];
+        $cfg->set('api_tokens', $tokens);
+        $cfg->save();
+        return $token;
+    }
+
     // ---------------------------------------------------------------- token validation
 
     /**
@@ -95,7 +106,8 @@ final class OAuth
                     return null;
                 }
                 $user = Users::ownerOf($t);
-                if (isset($d['clients'][$t['client']])) {
+                // Stamped at most once a minute, so that not every request rewrites the whole store.
+                if (isset($d['clients'][$t['client']]) && ($d['clients'][$t['client']]['users'][$user] ?? 0) < time() - 60) {
                     $d['clients'][$t['client']]['last_used'] = time();
                     $d['clients'][$t['client']]['users'][$user] = time();
                 }
@@ -169,7 +181,7 @@ final class OAuth
         $secret = $method === 'none' ? null : bin2hex(random_bytes(32));
         $ok = $this->store->transaction(function (array &$d) use ($id, $name, $uris, $method, $secret, $ip): bool {
             $this->purge($d);
-            $recent = array_filter($d['registrations'][$ip] ?? [], fn ($t) => $t > time() - 3600);
+            $recent = $d['registrations'][$ip] ?? []; // purge() keeps only the last hour
             if (count($recent) >= 20) {
                 return false;
             }
@@ -184,7 +196,7 @@ final class OAuth
                 unset($d['clients'][array_key_first($unused)]);
             }
             $recent[] = time();
-            $d['registrations'][$ip] = array_values($recent);
+            $d['registrations'][$ip] = $recent;
             $d['clients'][$id] = [
                 'name' => $name,
                 'redirect_uris' => array_values($uris),
@@ -484,7 +496,7 @@ final class OAuth
     {
         $id = is_string($p['client_id'] ?? null) ? $p['client_id'] : '';
         $redirect = is_string($p['redirect_uri'] ?? null) ? $p['redirect_uri'] : '';
-        $client = $this->store->transaction(fn (array &$d) => $d['clients'][$id] ?? null);
+        $client = $this->store->read()['clients'][$id] ?? null;
         if ($client === null) {
             $this->page('Unknown app', '<p>This app is not registered here (any more). Remove the connector in your app and add it again.</p>', 400);
         }

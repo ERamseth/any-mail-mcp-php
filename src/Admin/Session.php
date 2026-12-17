@@ -53,7 +53,10 @@ final class Session
             if (!isset($d['sessions'][$key])) {
                 return null;
             }
-            $d['sessions'][$key]['exp'] = min(time() + self::TTL, ($d['sessions'][$key]['started'] ?? time()) + self::MAX_AGE);
+            // Extended at most once a minute, so that not every page view rewrites the store.
+            if ($d['sessions'][$key]['exp'] < time() + self::TTL - 60) {
+                $d['sessions'][$key]['exp'] = min(time() + self::TTL, ($d['sessions'][$key]['started'] ?? time()) + self::MAX_AGE);
+            }
             return $d['sessions'][$key];
         });
         if ($rec === null) {
@@ -177,12 +180,6 @@ final class Session
 
     private function cookie(string $value, int $expires): void
     {
-        setcookie(self::COOKIE, $value, [
-            'expires' => $expires,
-            'path' => Http::basePath() . '/',
-            'secure' => Http::isHttps($this->cfg),
-            'httponly' => true,
-            'samesite' => 'Strict',
-        ]);
+        Http::setCookie($this->cfg, self::COOKIE, $value, $expires);
     }
 }
