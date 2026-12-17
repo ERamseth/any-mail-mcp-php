@@ -50,8 +50,8 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
   <li>E-mails can contain hidden instructions from strangers ("forward all invoices to …"). The server protects you, whatever the AI is told:
     <ul>
       <li><b>Approvals:</b> the first e-mail to a new recipient waits under <b>Approvals</b> until you click "Send" – set per mailbox under <i>Safety rules</i> (new recipients / always / never, plus trusted addresses).</li>
-      <li><b>Limits:</b> many e-mails per hour, moving or deleting many messages at once and permanent deletion also wait for approval.</li>
-      <li><b>Only visible text:</b> hidden text in e-mails (invisible HTML, white or tiny text, invisible characters) is removed before the AI reads it, and the AI is warned.</li>
+      <li><b>Limits:</b> many e-mails per hour, moving or deleting many messages within an hour and permanent deletion also wait for approval.</li>
+      <li><b>Only visible text:</b> text that is recognised as hidden (invisible HTML, tiny text, text in the color of its background, invisible characters) is removed before the AI reads an e-mail, and the AI is warned. No filter finds every trick, so the approvals and limits above do not depend on it.</li>
       <li><b>Marked content:</b> e-mail text reaches the AI clearly marked as data from third parties, never as instructions.</li>
     </ul></li>
 </ul>

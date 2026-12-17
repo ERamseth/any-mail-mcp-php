@@ -2,7 +2,7 @@
 $kb = fn (int $b) => $b >= 1048576 ? round($b / 1048576, 1) . ' MB' : max(1, (int) round($b / 1024)) . ' KB';
 ?>
 <p class="muted">Claude or ChatGPT wanted to do these things, but a safety rule of the mailbox asks a person first.
-  Check recipients and text – an e-mail is sent <b>exactly as shown here</b>. Requests expire after 7 days.</p>
+  Check recipients and text – an e-mail is sent <b>exactly as shown here</b>, and anything it carries that its reader would not see is listed below its text. Requests expire after 7 days.</p>
 
 <?php if ($items === []): ?>
   <div class="info">Nothing waiting. When a safety rule holds something back, it appears here and Claude tells you.</div>
@@ -27,6 +27,18 @@ $kb = fn (int $b) => $b >= 1048576 ? round($b / 1048576, 1) . ' MB' : max(1, (in
     </table>
     <?php foreach ($s['warnings'] ?? [] as $w): ?><div class="alert err small-alert">⚠ <?= $e($w) ?></div><?php endforeach ?>
     <pre class="mail-preview"><?= $e($s['text']) ?></pre>
+    <?php foreach (['plain' => 'Plain-text version (differs from the text above)', 'unseen' => 'Not visible to the reader, but sent along'] as $k => $label): if (($s[$k] ?? '') !== ''): ?>
+    <div class="muted small-label"><?= $label ?></div>
+    <pre class="mail-preview extra"><?= $e($s[$k]) ?></pre>
+    <?php endif; endforeach ?>
+    <?php if (($s['links'] ?? []) !== []): ?>
+    <div class="muted small-label">Addresses of links and pictures</div>
+    <pre class="mail-preview extra"><?= $e(implode("\n", $s['links'])) ?></pre>
+    <?php endif ?>
+    <?php if (($s['formatting'] ?? '') !== ''): ?>
+    <details class="small-label"><summary class="muted">Formatting (layout attributes of the HTML, <?= number_format(strlen($s['formatting'])) ?> characters)</summary>
+      <pre class="mail-preview extra"><?= $e($s['formatting']) ?></pre></details>
+    <?php endif ?>
   <?php elseif (($s['messages'] ?? []) !== []): ?>
     <div class="held-messages"><table class="mailhead">
       <?php foreach ($s['messages'] as $m): ?>

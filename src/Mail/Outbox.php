@@ -22,13 +22,14 @@ final class Outbox
      */
     public function compose(array $acc, array $args, bool $requireTo = true): array
     {
+        $html = Unseen::strip((string) ($args['html'] ?? '')); // comments and the like are not for the reader, so they are not sent
         $c = [
             'to' => Mime::addressList($args['to'] ?? null, 'to'),
             'cc' => Mime::addressList($args['cc'] ?? null, 'cc'),
             'bcc' => Mime::addressList($args['bcc'] ?? null, 'bcc'),
             'subject' => (string) ($args['subject'] ?? ''),
             'body' => (string) ($args['body'] ?? ''),
-            'html' => isset($args['html']) && $args['html'] !== '' ? (string) $args['html'] : null,
+            'html' => trim($html) !== '' ? $html : null,
             'attachments' => $this->resolveAttachments($acc, $args['attachments'] ?? []),
         ];
         if ($requireTo && $c['to'] === []) {
@@ -222,7 +223,7 @@ final class Outbox
                 . "\n" . I18n::t($lang, 'quote.date') . ': ' . ($h['date'] ?? '') . "\n" . I18n::t($lang, 'quote.subject') . ': ' . $subject;
             $c['body'] = rtrim($c['body']) . "\n\n" . $head . "\n\n" . $text;
             if ($c['html'] !== null) {
-                $orig = $b['html'] !== '' ? (preg_replace('~^.*<body[^>]*>|</body>.*$~is', '', $b['html']) ?? '') : Mime::textToHtml($text);
+                $orig = $b['html'] !== '' ? Unseen::strip(preg_replace('~^.*<body[^>]*>|</body>.*$~is', '', $b['html']) ?? '') : Mime::textToHtml($text);
                 $c['html'] .= '<br><br><div>' . Mime::textToHtml($head) . '</div>'
                     . '<blockquote style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">' . $orig . '</blockquote>';
             }

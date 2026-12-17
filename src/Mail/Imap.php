@@ -292,6 +292,16 @@ final class Imap
         return array_values(array_map(fn ($u) => $this->summary($by[$u]), array_filter($uids, fn ($u) => isset($by[$u]))));
     }
 
+    /**
+     * What identifies each message whatever its folder is called and whichever number it has there: a hash of its header and size.
+     * @return array<int, string> by UID; UIDs that do not exist are left out
+     */
+    public function fingerprints(string $folder, array $uids): array
+    {
+        $this->folder($folder)->select(true);
+        return array_map(fn (MessageInterface $m) => hash('sha256', $m->size() . "\n" . $m->head()), $this->fetchMany($folder, $uids, false));
+    }
+
     public function fetch(string $folder, int $uid, bool $structure = true): MessageInterface
     {
         $this->folder($folder)->select(true);

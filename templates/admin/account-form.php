@@ -80,7 +80,7 @@ IMAP is for reading, SMTP for sending.</p>
     <div class="grid">
       <div><label for="mph">Max. e-mails per hour</label><input id="mph" type="number" min="1" max="500" name="safety[max_per_hour]" value="<?= (int) $sf['max_per_hour'] ?>">
         <p class="hint">More wait for approval.</p></div>
-      <div><label for="mb">Max. messages moved or deleted at once</label><input id="mb" type="number" min="1" max="1000" name="safety[max_bulk]" value="<?= (int) $sf['max_bulk'] ?>">
+      <div><label for="mb">Max. messages moved or deleted per hour</label><input id="mb" type="number" min="1" max="1000" name="safety[max_bulk]" value="<?= (int) $sf['max_bulk'] ?>">
         <p class="hint">More – and any permanent deletion – wait for approval.</p></div>
     </div>
   </fieldset>

@@ -106,4 +106,74 @@ final class VisibleTest extends TestCase
             $this->assertSame([], $v['warnings'], $html);
         }
     }
+
+    public function testTextInTheColorOfItsBackgroundIsRemoved(): void
+    {
+        foreach ([
+            '<div style="background:#222;color:#222">%s</div>',
+            '<div style="background:#222;color:#262626">%s</div>',
+            '<div style="background:#000">%s</div>', // text is black unless it says otherwise
+            '<div style="background:navy;color:navy">%s</div>',
+            '<table bgcolor="#1f9aa5"><tr><td><font color="#1f9aa5">%s</font></td></tr></table>',
+            '<p style="color:#f9f9f9">%s</p>',
+            '<p style="color:hsl(0, 0%%, 100%%)">%s</p>',
+            '<p style="color:hsl(120deg 50%% 99%%)">%s</p>',
+            '<p style="color:snow">%s</p>',
+            '<p style="color:rgba(0,0,0,0.04)">%s</p>',
+            '<div style="background:rgba(0,0,0,.95);color:#000">%s</div>',
+            '<div style="background:#000;color:#fff"><span style="background:#fff">%s</span></div>',
+        ] as $wrap) {
+            $v = Visible::body('', '<html><body><p>Hello, see the offer below.</p>' . sprintf($wrap, self::SECRET) . '</body></html>');
+            $this->assertStringContainsString('Hello, see the offer', $v['text'], $wrap);
+            $this->assertStringNotContainsString('attacker@evil', $v['text'], $wrap);
+            $this->assertNotEmpty($v['warnings'], $wrap);
+        }
+    }
+
+    public function testTinyBoxesAndOffsetsInAnyUnitHide(): void
+    {
+        foreach ([
+            '<div style="height:1px;overflow:hidden">%s</div>',
+            '<div style="max-height:2px;overflow:hidden">%s</div>',
+            '<div style="width:.1em;overflow:hidden">%s</div>',
+            '<div style="text-indent:-99em;overflow:hidden">%s</div>',
+            '<div style="position:absolute;left:-200pt">%s</div>',
+            '<div style="position:absolute;left:calc(-9999px)">%s</div>',
+            '<div style="margin-left:-100%%">%s</div>',
+        ] as $wrap) {
+            $v = Visible::body('', '<html><body><p>Hello, see the offer below.</p>' . sprintf($wrap, self::SECRET) . '</body></html>');
+            $this->assertStringNotContainsString('attacker@evil', $v['text'], $wrap);
+            $this->assertNotEmpty($v['warnings'], $wrap);
+        }
+    }
+
+    public function testReadableColorsAndOrdinaryLayoutStay(): void
+    {
+        foreach ([
+            '<div style="background:#222;color:#fff">%s</div>',
+            '<p style="color:#999">%s</p>',
+            '<p style="color:#ddd">%s</p>',
+            '<p style="color:yellow">%s</p>',
+            '<div style="background:url(x.png);color:#fff">%s</div>',
+            '<table bgcolor="1f9aa5"><tr><td><font color="white">%s</font></td></tr></table>',
+            '<div style="background:#000;color:#000"><a href="https://example.com">%s</a></div>', // links have their own color
+            '<div style="background:rgba(0,0,0,.5);color:#fff">%s</div>',
+            '<p style="text-indent:-2em;padding-left:2em">%s</p>',
+            '<div style="height:20px;overflow:hidden">%s</div>',
+            '<table><tr><td style="height:1px;overflow:hidden;font-size:1px">&nbsp;</td><td>%s</td></tr></table>',
+        ] as $wrap) {
+            $v = Visible::body('', '<html><body>' . sprintf($wrap, 'Our spring offers are here') . '</body></html>');
+            $this->assertSame('Our spring offers are here', trim($v['text']), $wrap);
+            $this->assertSame([], $v['warnings'], $wrap);
+        }
+        // A rule that cannot be worked out may give the text its color: then black on black is not certain.
+        $dark = '<div style="background:#000"><p class="t">Our spring offers are here</p></div>';
+        $this->assertSame('Our spring offers are here', Visible::body('', '<style>p:is(.t){color:#fff}</style>' . $dark)['text']);
+        $this->assertSame('', Visible::body('', '<style>.other{color:#fff}</style>' . $dark)['text']);
+        // Colors for the whole e-mail, the old way: light text and links on a dark page.
+        $v = Visible::body('', '<html><body bgcolor="#0000cc" text="#ffffff" link="#ffff00"><p>Our spring offers</p><a href="https://example.com">are here</a></body></html>');
+        $this->assertSame(["Our spring offers\n\nare here", []], [$v['text'], $v['warnings']]);
+        $v = Visible::body('', '<html><body bgcolor="#0000cc" text="#ffffff" link="#0000cc"><p>Our spring offers</p><a href="https://example.com">' . self::SECRET . '</a></body></html>');
+        $this->assertSame('Our spring offers', $v['text']);
+    }
 }

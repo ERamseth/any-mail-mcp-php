@@ -80,9 +80,9 @@ With shell access an installation can also be configured from the command line: 
 - The data folder moves outside the web root by itself (`<app>-data` next to the app) whenever the hosting allows it; otherwise it stays protected by `.htaccess` and PHP guards, and admins see a hint.
 - The site address is pinned on the first admin sign-in, so links never depend on the request's Host header.
 - Protection against hidden instructions in e-mails (prompt injection), enforced by the server:
-  - **Approvals:** e-mails to recipients the mailbox never wrote to wait until a person clicks "Send" (per mailbox: new recipients / always / never; trusted addresses and domains). The approved e-mail is sent exactly as shown.
-  - **Limits:** more than N e-mails per hour, moving or deleting many messages at once, and permanent deletion wait for approval.
-  - **Only what a reader sees:** hidden HTML (display:none, tiny or white text, off-screen), a differing plain-text version and invisible Unicode characters are removed before the AI reads an e-mail; the AI gets a warning when something was hidden.
+  - **Approvals:** e-mails to recipients the mailbox never wrote to wait until a person clicks "Send" (per mailbox: new recipients / always / never; trusted addresses and domains). The approved e-mail is sent exactly as shown, and the page also lists what is sent along without being visible to the reader (link addresses, HTML comments and attributes, a differing plain-text version).
+  - **Limits:** more than N e-mails per hour, moving or deleting more than N messages per hour, and permanent deletion wait for approval. An approved move or deletion only runs if the messages are still the ones that were listed.
+  - **Only what a reader sees:** HTML that is recognised as hidden (display:none, tiny text, text in the color of its background, off-screen), a differing plain-text version and invisible Unicode characters are removed before the AI reads an e-mail; the AI gets a warning when something was hidden. No filter finds every trick, so the approvals and limits do not depend on it.
   - **Marked content:** e-mail and attachment text reaches the AI between random markers that a sender cannot fake, labelled as data, not instructions.
 
 ## Contributing
