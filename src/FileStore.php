@@ -7,7 +7,8 @@ use RuntimeException;
 
 /**
  * Small JSON key/value store in one file, guarded by "<?php exit; ?>" so the file reveals nothing
- * when requested over HTTP. Every access is an exclusive, locked read-modify-write transaction.
+ * when requested over HTTP. Every access is an exclusive, locked read-modify-write transaction;
+ * the file is only rewritten when the data changed.
  */
 final class FileStore
 {
@@ -37,13 +38,14 @@ final class FileStore
             if (!flock($h, LOCK_EX)) {
                 throw new RuntimeException('Storage lock failed');
             }
-            $raw = stream_get_contents($h);
-            if (str_starts_with((string) $raw, self::GUARD)) {
-                $raw = substr($raw, strlen(self::GUARD));
-            }
-            $data = trim((string) $raw) === '' ? [] : json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+            $stored = (string) stream_get_contents($h);
+            $raw = str_starts_with($stored, self::GUARD) ? substr($stored, strlen(self::GUARD)) : $stored;
+            $data = trim($raw) === '' ? [] : json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
             $result = $fn($data);
             $out = self::GUARD . json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            if ($out === $stored) {
+                return $result; // read-only access: nothing to write
+            }
             rewind($h);
             if (!ftruncate($h, 0) || fwrite($h, $out) !== strlen($out) || !fflush($h)) {
                 throw new RuntimeException('Storage write failed');

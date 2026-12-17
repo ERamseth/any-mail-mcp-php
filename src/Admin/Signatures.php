@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace AnyMailMcp\Admin;
 
 use AnyMailMcp\Account;
+use AnyMailMcp\Mail\Mime;
 use AnyMailMcp\Mail\Signature;
 
 /**
@@ -20,6 +21,7 @@ final class Signatures
     private const MAX_LOGO_BYTES = 512_000;
     private const MAX_VARIANTS = 30;
     private const LOGO_TYPES = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'];
+    private const LOGO_HTML = '<div style="margin-top:8px"><img src="cid:logo" alt="" height="40" style="height:40px"></div>';
 
     private readonly string $assetDir;
     private readonly Signature $signature;
@@ -58,7 +60,7 @@ final class Signatures
         if ($this->ui->isAdmin() && isset($_GET['edit'])) {
             $this->editor($acc, $error);
         }
-        $sig = $this->ui->cfg->accounts()[$email]['signature'];
+        $sig = $acc['signature']; // every POST that changes it redirects, so $acc is still current
         $logo = $this->logoUrl($sig);
         $personal = $this->ui->user()['signatures'][$email] ?? null;
         $undo = $this->ui->session->get('sig_undo');
@@ -112,7 +114,7 @@ final class Signatures
             . '<strong>' . $e($name !== '' ? $name : 'Your name') . '</strong><br>' . $e($acc['name'] ?: $acc['email']) . '<br>'
             . '<a href="mailto:' . $e($acc['email']) . '" style="color:#1a73e8;text-decoration:none">' . $e($acc['email']) . '</a></div>';
         if (isset($acc['signature']['images']['logo'])) {
-            $html .= '<div style="margin-top:8px"><img src="cid:logo" alt="" height="40" style="height:40px"></div>';
+            $html .= self::LOGO_HTML;
         }
         return $html;
     }
@@ -179,23 +181,24 @@ final class Signatures
         $this->ui->redirect('/admin/signature?email=' . rawurlencode($acc['email']));
     }
 
-    /** Writes the variants back: one variant as plain text/html, several as a rotation. */
-    private function store(string $email, array $list): void
+    /**
+     * Writes the variants back: one variant as plain text/html, several as a rotation.
+     * Images and image mode stay as stored unless given.
+     */
+    private function store(string $email, array $list, ?array $images = null, ?string $mode = null): void
     {
-        $all = $this->ui->cfg->get('accounts', []);
-        $raw = is_array($all[$email] ?? null) ? $all[$email] : [];
-        $old = Account::normalize($raw + ['email' => $email])['signature'];
-        $list = array_values($list);
-        $raw['signature'] = [
-            'text' => count($list) === 1 ? $list[0]['text'] : null,
-            'html' => count($list) === 1 ? $list[0]['html'] : null,
-            'variants' => count($list) > 1 ? $list : [],
-            'images' => $old['images'],
-            'images_mode' => $old['images_mode'],
-        ];
-        $all[$email] = $raw;
-        $this->ui->cfg->set('accounts', $all);
-        $this->ui->cfg->save();
+        $this->ui->cfg->updateAccount($email, function (array $raw) use ($email, $list, $images, $mode): array {
+            $old = Account::normalize($raw + ['email' => $email])['signature'];
+            $list = array_values($list);
+            $raw['signature'] = [
+                'text' => count($list) === 1 ? $list[0]['text'] : null,
+                'html' => count($list) === 1 ? $list[0]['html'] : null,
+                'variants' => count($list) > 1 ? $list : [],
+                'images' => $images ?? $old['images'],
+                'images_mode' => $mode ?? $old['images_mode'],
+            ];
+            return $raw;
+        });
     }
 
     /**
@@ -230,16 +233,13 @@ final class Signatures
 
     private static function buildHtml(string $text, bool $logo): string
     {
-        return '<div>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) . '</div>'
-            . ($logo ? '<div style="margin-top:8px"><img src="cid:logo" alt="" height="40" style="height:40px"></div>' : '');
+        return '<div>' . Mime::textToHtml($text) . '</div>' . ($logo ? self::LOGO_HTML : '');
     }
 
     /** Logo upload/removal and link-or-embed. Also accepts the old one-form post (text + html + logo). @return ?string error */
     private function saveSettings(array $acc): ?string
     {
-        $all = $this->ui->cfg->get('accounts', []);
-        $raw = is_array($all[$acc['email']] ?? null) ? $all[$acc['email']] : [];
-        $old = Account::normalize($raw + ['email' => $acc['email']])['signature'];
+        $old = $acc['signature'];
         $images = $old['images'];
         $upload = $_FILES['logo'] ?? null;
         $added = false;
@@ -263,16 +263,7 @@ final class Signatures
             $html = trim($this->ui->post('html'));
             $list = [['text' => $text, 'html' => $html !== '' ? $html : (isset($images['logo']) ? self::buildHtml($text, true) : null)]];
         }
-        $raw['signature'] = [
-            'text' => count($list) === 1 ? $list[0]['text'] : null,
-            'html' => count($list) === 1 ? $list[0]['html'] : null,
-            'variants' => count($list) > 1 ? $list : [],
-            'images' => $images,
-            'images_mode' => $this->ui->post('images_mode') === 'embed' ? 'embed' : 'link',
-        ];
-        $all[$acc['email']] = $raw;
-        $this->ui->cfg->set('accounts', $all);
-        $this->ui->cfg->save();
+        $this->store($acc['email'], $list, $images, $this->ui->post('images_mode') === 'embed' ? 'embed' : 'link');
         $this->ui->session->flash('ok', match (true) {
             $created => 'Signature saved.',
             $added && $list !== [] => 'Logo saved. Add it to a signature with the "Logo" button in the editor.',
@@ -326,12 +317,8 @@ final class Signatures
     {
         $html = $variant['html'] ?? null;
         if ($html === null) {
-            return $variant['text'] !== null ? nl2br(htmlspecialchars($variant['text'], ENT_QUOTES, 'UTF-8')) : null;
+            return $variant['text'] !== null ? Mime::textToHtml($variant['text']) : null;
         }
-        foreach ($sig['images'] as $key => $file) {
-            $path = $this->signature->assetPath((string) $file);
-            $html = str_replace('cid:' . $key, $path !== null ? htmlspecialchars($this->signature->assetUrl($path), ENT_QUOTES, 'UTF-8') : '', $html);
-        }
-        return $html;
+        return $this->signature->linkImages($html, $sig['images']);
     }
 }

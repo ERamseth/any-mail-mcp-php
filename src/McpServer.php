@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace AnyMailMcp;
 
+use AnyMailMcp\Mail\Outbox;
 use Throwable;
 
 /** MCP over Streamable HTTP (stateless, JSON responses, no SSE). */
@@ -89,8 +90,8 @@ final class McpServer
             $this->logCall($name, $args, null, self::short($e));
             return self::toolError('Internal error while running ' . $name . ' (' . self::short($e) . ')');
         }
-        $held = ($r['pending_approval'] ?? false) === true;
-        $this->logCall($name, $args, $r, !$held && array_key_exists('sent', $r) && $r['sent'] !== true ? (string) ($r['error'] ?? 'not sent') : null);
+        $failure = Outbox::failure($r);
+        $this->logCall($name, $args, $r, $failure);
         $content = [];
         if (isset($r['image_data'])) {
             $content[] = ['type' => 'image', 'data' => $r['image_data'], 'mimeType' => $r['image_mime']];
@@ -99,7 +100,7 @@ final class McpServer
         $json = json_encode($r, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         array_unshift($content, ['type' => 'text', 'text' => (string) $json]);
         $out = ['content' => $content];
-        if (!$held && array_key_exists('sent', $r) && $r['sent'] !== true) {
+        if ($failure !== null) {
             $out['isError'] = true;
         }
         return $out;

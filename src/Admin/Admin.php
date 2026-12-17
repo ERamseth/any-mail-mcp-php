@@ -18,7 +18,7 @@ use AnyMailMcp\Users;
  */
 final class Admin
 {
-    private const ADMIN_ONLY = ['/admin/account', '/admin/users'];
+    private const ADMIN_ONLY = ['/admin/account', '/admin/users', '/admin/updates'];
 
     public static function handle(Config $cfg, OAuth $oauth, string $base, string $route): never
     {
@@ -94,8 +94,7 @@ final class Admin
             $error = Users::passwordProblem($ui->post('password'), $ui->post('password2'));
             if ($error === null) {
                 $ui->users->setPassword($id, $ui->post('password'));
-                $ui->session->endAll($id);
-                $ui->oauth->revokeUser($id); // a reset link also signs out apps connected with the old password
+                $ui->signOutEverywhere($id); // a reset link also signs out apps connected with the old password
                 $ui->session->start($id);
                 $ui->session->flash('ok', 'Welcome, ' . $user['name'] . '! Your password is set. Now connect Claude or ChatGPT.');
                 $ui->redirect('/admin');
@@ -107,23 +106,27 @@ final class Admin
 
     private static function updates(Ui $ui): never
     {
-        $ui->requireAdmin();
-        if ($ui->isPost()) {
-            $check = new \AnyMailMcp\UpdateCheck($ui->cfg);
-            match ($ui->post('action')) {
-                'off' => $ui->cfg->set('update_check', false),
-                'on' => $ui->cfg->set('update_check', true),
-                default => null,
-            };
+        if (!$ui->isPost()) {
+            $ui->redirect('/help#updates');
+        }
+        $action = $ui->post('action');
+        if ($action === 'off') {
+            $ui->cfg->set('update_check', false);
             $ui->cfg->save();
-            if ($ui->post('action') !== 'off') {
-                $st = $check->checkNow();
-                $new = $check->available(false);
-                $ui->session->flash($st['error'] !== null ? 'warn' : 'ok', $st['error'] !== null ? 'Could not reach GitHub: ' . $st['error']
-                    : ($new !== null ? 'Version ' . $new['version'] . ' is available.' : 'You have the latest version.'));
-            } else {
-                $ui->session->flash('ok', 'This installation no longer checks for new versions.');
-            }
+            $ui->session->flash('ok', 'This installation no longer checks for new versions.');
+            $ui->redirect('/help#updates');
+        }
+        if ($action === 'on') {
+            $ui->cfg->set('update_check', true);
+        }
+        $ui->cfg->save();
+        $check = new \AnyMailMcp\UpdateCheck($ui->cfg);
+        $st = $check->checkNow();
+        if ($st['error'] !== null) {
+            $ui->session->flash('warn', 'Could not reach GitHub: ' . $st['error']);
+        } else {
+            $new = $check->available(false);
+            $ui->session->flash('ok', $new !== null ? 'Version ' . $new['version'] . ' is available.' : 'You have the latest version.');
         }
         $ui->redirect('/help#updates');
     }
@@ -177,7 +180,7 @@ final class Admin
             'dataInWebRoot' => $ui->isAdmin() && $ui->cfg->dataInWebRoot(),
             'lastUse' => (new ActivityLog($ui->cfg->dataDir))->lastUse(),
             'connected' => $ui->oauth->clients($mine) !== []
-                || array_filter((array) $ui->cfg->get('api_tokens', []), fn ($t) => ($t['user'] ?? Users::LEGACY_ADMIN) === $mine) !== [],
+                || array_filter((array) $ui->cfg->get('api_tokens', []), fn ($t) => Users::ownerOf($t) === $mine) !== [],
         ]);
     }
 
@@ -186,10 +189,7 @@ final class Admin
         $accounts = $ui->visibleAccounts();
         $account = isset($_GET['account']) && isset($accounts[(string) $_GET['account']]) ? (string) $_GET['account'] : null;
         $all = $ui->users->all();
-        // People see their own activity; admins everyone's, optionally filtered by person.
-        $person = $ui->isAdmin()
-            ? (isset($_GET['person']) && isset($all[(string) $_GET['person']]) ? (string) $_GET['person'] : null)
-            : $ui->userId();
+        $person = $ui->personFilter($all);
         $changes = ($_GET['changes'] ?? '') === '1';
         $names = array_map(fn ($u) => $u['name'], $all);
         $entries = (new ActivityLog($ui->cfg->dataDir))->recent($account, $changes, 300, $person);
@@ -203,16 +203,16 @@ final class Admin
 
     private static function stats(Ui $ui): never
     {
-        $days = in_array((int) ($_GET['days'] ?? 30), [7, 30, 90, 365], true) ? (int) ($_GET['days'] ?? 30) : 30;
+        $days = (int) ($_GET['days'] ?? 30);
+        $days = in_array($days, [7, 30, 90, 365], true) ? $days : 30;
         $all = $ui->users->all();
-        $person = $ui->isAdmin()
-            ? (isset($_GET['person']) && isset($all[(string) $_GET['person']]) ? (string) $_GET['person'] : null)
-            : $ui->userId();
+        $person = $ui->personFilter($all);
         $s = (new \AnyMailMcp\Stats($ui->cfg->dataDir))->summary($days, $person);
+        $names = array_map(fn ($u) => $u['name'], $all);
         $ui->page('Statistics', 'stats', [
             's' => $s, 'days' => $days, 'person' => $person,
-            'names' => array_map(fn ($u) => $u['name'], $all) + $s['names'],
-            'people' => $ui->isAdmin() && count($all) > 1 ? array_map(fn ($u) => $u['name'], $all) : [],
+            'names' => $names + $s['names'],
+            'people' => $ui->isAdmin() && count($all) > 1 ? $names : [],
             'peopleTotal' => count($all), 'mailboxesTotal' => count($ui->visibleAccounts()),
         ]);
     }
@@ -245,8 +245,7 @@ final class Admin
             $error ??= Users::passwordProblem($ui->post('password'), $ui->post('password2'));
             if ($ok !== null && $error === null) {
                 $ui->users->setPassword($ui->userId(), $ui->post('password'));
-                $ui->session->endAll($ui->userId());
-                $ui->oauth->revokeUser($ui->userId()); // apps connected with the old password must sign in again
+                $ui->signOutEverywhere($ui->userId()); // apps connected with the old password must sign in again
                 $ui->session->start($ui->userId());
                 $ui->session->flash('ok', 'Password changed. For safety, all your apps were signed out – reconnect Claude or ChatGPT with the new password.');
                 $ui->redirect('/admin/profile');

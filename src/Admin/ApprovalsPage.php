@@ -6,6 +6,7 @@ namespace AnyMailMcp\Admin;
 use AnyMailMcp\ActivityLog;
 use AnyMailMcp\Approvals;
 use AnyMailMcp\Crypto;
+use AnyMailMcp\Mail\Outbox;
 use AnyMailMcp\Mail\SendGuard;
 use AnyMailMcp\Tools;
 use Throwable;
@@ -42,7 +43,7 @@ final class ApprovalsPage
             $ui->redirect('/admin/approvals');
         }
         $items = $queue->list($ui->isAdmin() ? null : $ui->userId());
-        $ui->page('Approvals', 'approvals', ['items' => $items, 'names' => array_map(fn ($u) => $u['name'], $ui->users->all())]);
+        $ui->page('Approvals', 'approvals', ['items' => $items, 'names' => $ui->userNames()]);
     }
 
     private function run(array $item, Approvals $queue): void
@@ -62,7 +63,7 @@ final class ApprovalsPage
             if ($item['kind'] === 'send') {
                 $guard = new SendGuard($ui->cfg, $tools->mail(), ['id' => $item['user'], 'name' => null, 'app' => null], $ui->base);
                 $r = $tools->outbox()->sendApproved($acc, $item, $guard);
-                $error = $r['sent'] === true ? null : (string) ($r['error'] ?? 'not sent');
+                $error = Outbox::failure($r);
             } else {
                 $r = $tools->call($item['tool'], $item['args']);
             }
@@ -71,7 +72,7 @@ final class ApprovalsPage
         }
         $tool = $item['kind'] === 'send' ? 'send_message' : $item['tool'];
         $details = $item['kind'] === 'send'
-            ? 'to: ' . implode(', ', $item['recipients']) . ' · "' . $item['summary']['subject'] . '"'
+            ? ActivityLog::describe($tool, ['to' => implode(', ', $item['recipients']), 'subject' => (string) $item['summary']['subject']], null)
             : $item['summary']['description'];
         (new ActivityLog($ui->cfg->dataDir))->add($item['app'] . ', approved by ' . $approver, $tool, $item['account'],
             $details, $error, $item['user'], $item['user_name'] ?? null, $item['kind'] === 'send' && $error === null);

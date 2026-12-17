@@ -33,7 +33,6 @@ final class Mime
         if ($body === '' && $html !== null) {
             $body = self::htmlToText($html);
         }
-        $domain = substr((string) strrchr($fromEmail, '@'), 1);
         $headers = ['From: ' . self::mailbox($fromEmail, $fromName), 'To: ' . implode(', ', $to)];
         if (!empty($c['cc'])) {
             $headers[] = 'Cc: ' . implode(', ', $c['cc']);
@@ -47,7 +46,7 @@ final class Mime
         array_push($headers,
             'Subject: ' . self::encodedWord($subject),
             'Date: ' . date(DATE_RFC2822),
-            'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . $domain . '>',
+            'Message-ID: ' . self::messageId($fromEmail),
             'MIME-Version: 1.0',
         );
 
@@ -163,6 +162,24 @@ final class Mime
             }
         }
         return array_values($out);
+    }
+
+    /** Plain text as HTML: escaped, line breaks kept. */
+    public static function textToHtml(string $text): string
+    {
+        return nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'));
+    }
+
+    /** The domain part of an e-mail address ('' if there is no @). */
+    public static function domain(string $email): string
+    {
+        return substr((string) strrchr($email, '@'), 1);
+    }
+
+    /** A new random Message-ID header value for mail sent from $fromEmail. */
+    public static function messageId(string $fromEmail): string
+    {
+        return '<' . bin2hex(random_bytes(16)) . '@' . self::domain($fromEmail) . '>';
     }
 
     public static function mailbox(string $email, string $name): string

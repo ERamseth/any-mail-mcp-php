@@ -7,6 +7,7 @@ use AnyMailMcp\Account;
 use AnyMailMcp\Config;
 use AnyMailMcp\Crypto;
 use AnyMailMcp\UserError;
+use AnyMailMcp\Users;
 
 /**
  * Reading, flags, moving, deleting and folders. Composing and sending live in Outbox, calendar
@@ -34,7 +35,7 @@ final class MailService
     private function accounts(): array
     {
         $all = $this->cfg->accounts();
-        return $this->user === null ? $all : array_intersect_key($all, array_flip($this->user['mailboxes']));
+        return $this->user === null ? $all : Users::accountsFor($this->user, $all);
     }
 
     public function account(string $email): array
@@ -87,7 +88,7 @@ final class MailService
         }
         $out = [];
         foreach ($im->folders() as $f) {
-            if (in_array('\\noselect', array_map('strtolower', $f['flags']), true)) {
+            if (!Imap::selectable($f)) {
                 continue;
             }
             $row = ['name' => $f['name']];
@@ -127,12 +128,8 @@ final class MailService
         }
         $out['message_id'] = Mime::messageIds($h['message-id'] ?? '')[0] ?? null;
         $marker = bin2hex(random_bytes(4));
-        $v = Visible::body($body['text'], $body['html']);
         $out['content_notice'] = self::notice($marker);
-        $out['text'] = Visible::wrap($v['text'], $marker);
-        if ($v['warnings'] !== []) {
-            $out['safety_warnings'] = $v['warnings'];
-        }
+        $out += self::visible($body['text'], $body['html'], $marker);
         if ($body['html'] !== '') {
             $out['has_html'] = true;
             if ($includeHtml) {
@@ -141,7 +138,7 @@ final class MailService
             }
         }
         $out['attachments'] = $body['attachments'];
-        if ($inv = Invites::find($im, $folder, $uid, $body)) {
+        if ($inv = Invites::find($im, $folder, $m, $body)) {
             $out['invite'] = Invite::public($inv);
         }
         if ($markSeen && !$out['seen']) {
@@ -166,8 +163,12 @@ final class MailService
                 if ($f === $folder && !in_array($uid, $cands, true)) {
                     $cands[] = $uid;
                 }
+                $msgs = $im->fetchMany($f, $cands, $includeBodies);
                 foreach ($cands as $c) {
-                    $cm = $im->fetch($f, $c, $includeBodies);
+                    $cm = $msgs[$c] ?? null;
+                    if ($cm === null) {
+                        continue; // deleted since the search
+                    }
                     $ch = Mime::parseHeaders($im->rawHeader($cm));
                     $cids = self::threadIds($ch);
                     $linked = ($f === $folder && $c === $uid) || ($ids !== [] && array_intersect($ids, $cids) !== []);
@@ -181,11 +182,7 @@ final class MailService
                     $s = $im->summary($cm) + ['folder' => $f, 'message_id' => $mid];
                     if ($includeBodies) {
                         $b = $im->body($cm);
-                        $v = Visible::body($b['text'], $b['html']);
-                        $s['text'] = Visible::wrap(mb_substr($v['text'], 0, 8000), $marker);
-                        if ($v['warnings'] !== []) {
-                            $s['safety_warnings'] = $v['warnings'];
-                        }
+                        $s += self::visible($b['text'], $b['html'], $marker, 8000);
                         $s['attachments'] = $b['attachments'];
                     }
                     $found[$mid] = $s;
@@ -314,8 +311,20 @@ final class MailService
 
     // ================================================================ helpers
 
-
-
+    /**
+     * What a reader sees of a message body, wrapped in $marker (cut to $max characters),
+     * plus safety_warnings when hidden content was removed.
+     * @return array{text: string, safety_warnings?: list<string>}
+     */
+    private static function visible(string $text, string $html, string $marker, ?int $max = null): array
+    {
+        $v = Visible::body($text, $html);
+        $out = ['text' => Visible::wrap($max === null ? $v['text'] : mb_substr($v['text'], 0, $max), $marker)];
+        if ($v['warnings'] !== []) {
+            $out['safety_warnings'] = $v['warnings'];
+        }
+        return $out;
+    }
 
     private static function threadIds(array $h): array
     {
@@ -325,6 +334,4 @@ final class MailService
             Mime::messageIds($h['in-reply-to'] ?? ''),
         )));
     }
-
-
 }

@@ -142,12 +142,7 @@ final class Tools
     /** @return array tool result payload (may contain image_data for get_attachment) */
     public function call(string $name, array $args): array
     {
-        $def = null;
-        foreach ($this->list() as $d) {
-            if ($d['name'] === $name) {
-                $def = $d;
-            }
-        }
+        $def = array_column($this->list(), null, 'name')[$name] ?? null;
         if ($def === null) {
             throw new UserError('Unknown tool: ' . $name);
         }
@@ -274,7 +269,7 @@ final class Tools
             throw new UserError('Invalid value for ' . $key . ' (expected integer ' . $bounds . ', received ' . $v . ')');
         }
         $ok = match ($schema['type'] ?? null) {
-            'string' => is_string($v) && strlen($v) <= (in_array($key, ['body', 'html', 'content_text', 'content_base64'], true) ? 25_000_000 : 10_000),
+            'string' => is_string($v) && strlen($v) <= (in_array($key, ['body', 'html'], true) ? 25_000_000 : 10_000), // attachment items: Mime::checkBudget
             'integer' => is_int($v),
             'boolean' => is_bool($v),
             'array' => is_array($v) && array_is_list($v) && count($v) <= ($schema['maxItems'] ?? 1000)

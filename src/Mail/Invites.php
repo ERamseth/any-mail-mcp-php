@@ -6,6 +6,7 @@ namespace AnyMailMcp\Mail;
 use AnyMailMcp\Account;
 use AnyMailMcp\I18n;
 use AnyMailMcp\UserError;
+use DirectoryTree\ImapEngine\MessageInterface;
 
 /** Answers calendar invitations (iMIP REPLY) found in a message. */
 final class Invites
@@ -25,7 +26,7 @@ final class Invites
         }
         $im = $this->mail->imap($acc);
         $m = $im->fetch($folder, $uid);
-        $inv = self::find($im, $folder, $uid, $im->body($m));
+        $inv = self::find($im, $folder, $m, $im->body($m));
         if ($inv === null) {
             throw new UserError('No calendar invitation found in this message');
         }
@@ -54,14 +55,14 @@ final class Invites
     }
 
     /** Parsed invitation from the message body or an .ics attachment, or null. */
-    public static function find(Imap $im, string $folder, int $uid, array $body): ?array
+    public static function find(Imap $im, string $folder, MessageInterface $m, array $body): ?array
     {
         if ($body['calendar'] !== '' && ($i = Invite::parse($body['calendar']))) {
             return $i;
         }
         foreach ($body['attachments'] as $att) {
             if (preg_match('/\.ics$/i', $att['name']) || str_starts_with($att['mime_type'], 'text/calendar')) {
-                $p = $im->part($folder, $uid, $att['section'], 2_000_000);
+                $p = $im->partOf($folder, $m, $att['section'], 2_000_000);
                 if ($i = Invite::parse($p['data'])) {
                     return $i;
                 }

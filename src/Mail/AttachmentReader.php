@@ -193,7 +193,11 @@ final class AttachmentReader
             throw new UserError('Image could not be decoded');
         }
         if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
-            $o = (int) (@exif_read_data('data://image/jpeg;base64,' . base64_encode($data))['Orientation'] ?? 1);
+            $stream = fopen('php://memory', 'r+'); // read EXIF from the bytes without a base64 copy
+            fwrite($stream, $data);
+            rewind($stream);
+            $o = (int) (@exif_read_data($stream)['Orientation'] ?? 1);
+            fclose($stream);
             $rot = match ($o) { 3 => 180, 6 => -90, 8 => 90, default => 0 };
             if ($rot !== 0 && ($r = imagerotate($src, $rot, 0))) {
                 $src = $r;

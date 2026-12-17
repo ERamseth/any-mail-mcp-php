@@ -84,6 +84,12 @@ final class Users
     }
 
     /** Creates a person; returns [id, invite token] (token null when a password is given). */
+    /** The person a stored record (token, session, client grant) belongs to; old records without one belong to the first admin. */
+    public static function ownerOf(array $record): string
+    {
+        return (string) ($record['user'] ?? self::LEGACY_ADMIN);
+    }
+
     public function create(string $name, string $login, string $role, array $mailboxes, ?string $password = null): array
     {
         $login = strtolower(trim($login));
@@ -197,11 +203,10 @@ final class Users
             $list = array_values(array_diff((array) ($u['mailboxes'] ?? []), [$mailbox]));
             if (in_array((string) $id, $ids, true)) {
                 $list[] = $mailbox;
-            }
-            $u['mailboxes'] = $list;
-            if (!in_array((string) $id, $ids, true)) {
+            } else {
                 unset($u['signatures'][$mailbox]);
             }
+            $u['mailboxes'] = $list;
         }
         unset($u);
         $this->cfg->set('users', $users);
@@ -215,6 +220,16 @@ final class Users
     }
 
     /** @return list<string> mailboxes a person may use (only those that still exist) */
+    /**
+     * The mailboxes a person may use, out of $accounts (keyed by e-mail).
+     * @param array<string, array> $accounts
+     * @return array<string, array>
+     */
+    public static function accountsFor(array $user, array $accounts): array
+    {
+        return array_intersect_key($accounts, array_flip($user['mailboxes'] ?? []));
+    }
+
     public function mailboxesOf(array $user): array
     {
         return array_values(array_intersect($user['mailboxes'], array_keys($this->cfg->accounts())));

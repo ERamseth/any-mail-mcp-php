@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace AnyMailMcp\Setup;
 
+use AnyMailMcp\Mail\Mime;
+
 /**
  * Finds IMAP/SMTP settings for an e-mail address, the way mail clients do:
  *   1. the domain's own autoconfig (autoconfig.<domain>, /.well-known/autoconfig)
@@ -23,7 +25,7 @@ final class Autodetect
     public function detect(string $email): ?array
     {
         $email = strtolower(trim($email));
-        $domain = substr((string) strrchr($email, '@'), 1);
+        $domain = Mime::domain($email);
         if (!self::validDomain($domain)) {
             return null;
         }

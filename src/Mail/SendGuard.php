@@ -31,24 +31,43 @@ final class SendGuard
         $this->known = new FileStore($cfg->dataDir . '/known.php');
     }
 
-    /** Settings of a mailbox with defaults (see Account::normalize). */
-    public static function settings(array $acc): array
-    {
-        return $acc['safety'];
-    }
-
     /**
      * Why an e-mail needs approval, or null if it may go out now.
      * @return array{reason: ?string, new: list<string>}
      */
     public function check(array $acc, array $recipients): array
     {
-        $s = self::settings($acc);
-        $new = $s['approval'] === 'never' ? [] : array_values(array_filter($recipients, fn ($r) => !$this->isKnown($acc, $r)));
+        $s = $acc['safety'];
+        $email = $acc['email'];
+        [$known, $sentLastHour] = $this->known->transaction(fn (array &$d) => [
+            $d['known'][$email] ?? [],
+            count(array_filter($d['sent'][$email] ?? [], fn ($t) => $t > time() - 3600)),
+        ]);
+        $new = [];
+        if ($s['approval'] !== 'never') {
+            $inSent = []; // address => found in the Sent folder
+            foreach ($recipients as $r) {
+                $address = strtolower(trim($r));
+                if (isset($known[$address]) || $this->isTrusted($acc, $address)) {
+                    continue;
+                }
+                $inSent[$address] ??= $this->sentBefore($acc, $address);
+                if (!$inSent[$address]) {
+                    $new[] = $r;
+                }
+            }
+            if ($found = array_keys(array_filter($inSent))) {
+                $this->known->transaction(function (array &$d) use ($email, $found): void {
+                    foreach ($found as $address) {
+                        $d['known'][$email][$address] = time();
+                    }
+                });
+            }
+        }
         $reason = match (true) {
             $s['approval'] === 'always' => 'Every e-mail from this mailbox needs approval.',
             $new !== [] && $s['approval'] === 'new' => 'First e-mail to ' . implode(', ', $new) . '.',
-            $this->sentLastHour($acc['email']) >= $s['max_per_hour'] => 'More than ' . $s['max_per_hour'] . ' e-mails in the last hour from this mailbox.',
+            $sentLastHour >= $s['max_per_hour'] => 'More than ' . $s['max_per_hour'] . ' e-mails in the last hour from this mailbox.',
             default => null,
         };
         return ['reason' => $reason, 'new' => $new];
@@ -103,31 +122,17 @@ final class SendGuard
         });
     }
 
-    private function sentLastHour(string $account): int
+    /** Same domain as the mailbox, or on its trusted list. $address is lowercase. */
+    private function isTrusted(array $acc, string $address): bool
     {
-        return $this->known->transaction(fn (array &$d) => count(array_filter($d['sent'][$account] ?? [], fn ($t) => $t > time() - 3600)));
-    }
-
-    public function isKnown(array $acc, string $address): bool
-    {
-        $address = strtolower(trim($address));
-        $domain = substr((string) strrchr($address, '@'), 1);
-        if ($domain !== '' && $domain === substr((string) strrchr($acc['email'], '@'), 1)) {
+        $domain = Mime::domain($address);
+        if ($domain !== '' && $domain === Mime::domain($acc['email'])) {
             return true; // colleagues on the same domain
         }
-        foreach (self::settings($acc)['trusted'] as $t) {
+        foreach ($acc['safety']['trusted'] as $t) {
             if ($t === $address || ltrim($t, '@') === $domain) {
                 return true;
             }
-        }
-        if ($this->known->transaction(fn (array &$d) => isset($d['known'][$acc['email']][$address]))) {
-            return true;
-        }
-        if ($this->sentBefore($acc, $address)) {
-            $this->known->transaction(function (array &$d) use ($acc, $address): void {
-                $d['known'][$acc['email']][$address] = time();
-            });
-            return true;
         }
         return false;
     }
@@ -142,8 +147,9 @@ final class SendGuard
                 return false;
             }
             foreach (['to', 'cc'] as $field) {
-                foreach (array_slice($im->search($sent, [$field => $address]), 0, 3) as $uid) {
-                    $h = Mime::parseHeaders($im->rawHeader($im->fetch($sent, $uid, false)));
+                $uids = array_slice($im->search($sent, [$field => $address]), 0, 3);
+                foreach ($im->fetchMany($sent, $uids, false) as $m) {
+                    $h = Mime::parseHeaders($im->rawHeader($m));
                     $list = Mime::decodeHeader(($h['to'] ?? '') . ',' . ($h['cc'] ?? ''));
                     if (preg_match('/(^|[\s<,;"])' . preg_quote($address, '/') . '($|[\s>,;"])/i', $list)) {
                         return true;

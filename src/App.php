@@ -48,10 +48,13 @@ final class App
         if ($route === '/setup' || $route === '/help' || $route === '/invite' || $route === '/admin' || str_starts_with($route, '/admin/')) {
             Admin\Admin::handle($cfg, $oauth, $base, $route);
         }
+        if ($route === '/oauth/register' || $route === '/oauth/token') {
+            self::cors();
+        }
         match ($route) {
-            '/oauth/register' => (function () use ($oauth, $base) { self::cors(); $oauth->register($base); })(),
+            '/oauth/register' => $oauth->register(),
             '/oauth/authorize' => $oauth->authorize($base),
-            '/oauth/token' => (function () use ($oauth, $base) { self::cors(); $oauth->token($base); })(),
+            '/oauth/token' => $oauth->token(),
             '/', '/mcp' => self::mcp($cfg, $oauth, $base),
             default => Http::json(['error' => 'not_found'], 404),
         };
@@ -84,7 +87,7 @@ final class App
         }
         @set_time_limit(120);
         $crypto = new Crypto($cfg->dataDir);
-        $user = (new Users($cfg))->get($who['user']);
+        $user = $who['person'];
         $log = new ActivityLog($cfg->dataDir);
         $response = (new McpServer(Tools::create($cfg, $crypto, $base, $user, ['id' => $who['user'], 'name' => $user['name'] ?? null, 'app' => $who['app']]), $log, $who['app'], $who['user'], $user['name'] ?? null))->handle($payload);
         if ($response === null) {

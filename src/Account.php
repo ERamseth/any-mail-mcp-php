@@ -50,7 +50,7 @@ final class Account
                 // These providers file messages sent over SMTP into Sent themselves; appending would duplicate them.
                 : !preg_match('/(^|\.)(gmail\.com|googlemail\.com|office365\.com|outlook\.com)$/', strtolower((string) ($a['smtp']['host'] ?? ''))),
             'safety' => [
-                'approval' => in_array($a['safety']['approval'] ?? null, ['new', 'always', 'never'], true) ? $a['safety']['approval'] : 'new',
+                'approval' => in_array($a['safety']['approval'] ?? null, Mail\SendGuard::MODES, true) ? $a['safety']['approval'] : 'new',
                 'trusted' => array_values(array_unique(array_filter(array_map(
                     fn ($t) => strtolower(trim((string) $t)),
                     (array) ($a['safety']['trusted'] ?? []),

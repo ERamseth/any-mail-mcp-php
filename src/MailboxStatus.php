@@ -37,23 +37,12 @@ final class MailboxStatus
         return $row;
     }
 
-    public function record(string $email, array $row): void
+    private function record(string $email, array $row): void
     {
         $row += ['checked' => time()];
         $this->store->transaction(function (array &$d) use ($email, $row): void {
             $d['mailboxes'][$email] = $row;
             $d['mailboxes'] = array_intersect_key($d['mailboxes'], $this->cfg->accounts());
         });
-    }
-
-    /** Checks every mailbox; with $onlyMissing just those never checked so far. */
-    public function checkAll(bool $onlyMissing = false): void
-    {
-        $known = $this->all();
-        foreach ($this->cfg->accounts() as $email => $acc) {
-            if (!$onlyMissing || !isset($known[$email])) {
-                $this->check($acc);
-            }
-        }
     }
 }

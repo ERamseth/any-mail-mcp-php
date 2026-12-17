@@ -11,6 +11,7 @@ use DirectoryTree\ImapEngine\Exceptions\ImapCommandException;
 use DirectoryTree\ImapEngine\FolderInterface;
 use DirectoryTree\ImapEngine\Mailbox;
 use DirectoryTree\ImapEngine\MessageInterface;
+use DirectoryTree\ImapEngine\MessageQuery;
 use DirectoryTree\ImapEngine\Support\Str;
 use Throwable;
 
@@ -22,6 +23,8 @@ final class Imap
 {
     private ?Mailbox $mailbox = null;
     private ?array $folderCache = null;
+    /** @var array<string, FolderInterface> folders already looked up on the server, by UTF-8 name */
+    private array $folderObjects = [];
 
     /** @param array $account normalized account with decrypted imap password */
     public function __construct(private readonly array $account)
@@ -73,6 +76,7 @@ final class Imap
         }
         $out = [];
         foreach ($this->mailbox()->folders()->get() as $f) {
+            $this->folderObjects[Str::fromImapUtf7($f->path())] ??= $f;
             $flags = array_map('strtolower', $f->flags());
             $special = null;
             foreach (['sent', 'drafts', 'trash', 'junk', 'archive'] as $k) {
@@ -91,11 +95,21 @@ final class Imap
         if ($name === '' || preg_match('/[\x00-\x1f*%]/', $name)) {
             throw new UserError('Invalid folder name: ' . $name);
         }
+        if (isset($this->folderObjects[$name])) {
+            return $this->folderObjects[$name];
+        }
         $f = $this->mailbox()->folders()->find($name);
         if ($f === null) {
             throw new UserError('Folder not found: "' . $name . '". Use list_folders to see the exact names.');
         }
-        return $f;
+        return $this->folderObjects[$name] = $f;
+    }
+
+    /** Forgets cached folder lists and lookups after the folder tree changed. */
+    private function foldersChanged(): void
+    {
+        $this->folderCache = null;
+        $this->folderObjects = [];
     }
 
     /** Resolve message-folder aliases only; folder creation, renaming and deletion remain literal. */
@@ -113,11 +127,17 @@ final class Imap
         }
         $resolved = $this->specialFolder($kind, true);
         foreach ($folders as $f) {
-            if ($f['name'] === $resolved && !in_array('\\noselect', array_map('strtolower', $f['flags']), true)) {
+            if ($f['name'] === $resolved && self::selectable($f)) {
                 return $resolved;
             }
         }
         throw new UserError('Folder not found: "' . $name . '". Use list_folders to see the exact names.');
+    }
+
+    /** Whether a folder from folders() can hold messages (it has no \Noselect flag). */
+    public static function selectable(array $f): bool
+    {
+        return !in_array('\\noselect', array_map('strtolower', $f['flags']), true);
     }
 
     /** Configured name, else SPECIAL-USE flag, else a known common name. Alias lookup requires a unique match. */
@@ -127,8 +147,7 @@ final class Imap
         if ($configured !== null) {
             return $configured;
         }
-        $folders = array_values(array_filter($this->folders(),
-            fn ($f) => !in_array('\\noselect', array_map('strtolower', $f['flags']), true)));
+        $folders = array_values(array_filter($this->folders(), [self::class, 'selectable']));
         $flagged = array_values(array_filter($folders, fn ($f) => $f['special'] === $kind));
         if ($flagged !== []) {
             return !$unique || count($flagged) === 1 ? $flagged[0]['name'] : null;
@@ -177,20 +196,20 @@ final class Imap
     {
         $this->assertValidName($name);
         $this->mailbox()->folders()->create($name);
-        $this->folderCache = null;
+        $this->foldersChanged();
     }
 
     public function renameFolder(string $from, string $to): void
     {
         $this->assertValidName($to);
         $this->folder($from)->move($to);
-        $this->folderCache = null;
+        $this->foldersChanged();
     }
 
     public function deleteFolder(string $name): void
     {
         $this->folder($name)->delete();
-        $this->folderCache = null;
+        $this->foldersChanged();
     }
 
     private function assertValidName(string $name): void
@@ -222,9 +241,6 @@ final class Imap
                 $q->{$f[$k] ? $yes : $no}();
             }
         }
-        if (!empty($f['message_id'])) {
-            $q->messageId((string) $f['message_id']);
-        }
         try {
             $uids = array_map('intval', $q->uids()->all());
         } catch (ImapCommandException $e) {
@@ -250,15 +266,33 @@ final class Imap
 
     public function fetch(string $folder, int $uid, bool $structure = true): MessageInterface
     {
-        $q = $this->folder($folder)->messages()->withHeaders()->withFlags()->withSize();
-        if ($structure) {
-            $q->withBodyStructure();
-        }
-        $m = $q->find($uid);
+        $m = $this->query($folder, $structure)->find($uid);
         if ($m === null) {
             throw new UserError('Message UID ' . $uid . ' not found in "' . $folder . '"');
         }
         return $m;
+    }
+
+    /**
+     * Several messages in one request, like fetch(); UIDs that no longer exist are left out.
+     * @return array<int, MessageInterface> by UID
+     */
+    public function fetchMany(string $folder, array $uids, bool $structure = true): array
+    {
+        if ($uids === []) {
+            return [];
+        }
+        $by = [];
+        foreach ($this->query($folder, $structure)->uid($uids)->get() as $m) {
+            $by[$m->uid()] = $m;
+        }
+        return $by;
+    }
+
+    private function query(string $folder, bool $structure): MessageQuery
+    {
+        $q = $this->folder($folder)->messages()->withHeaders()->withFlags()->withSize();
+        return $structure ? $q->withBodyStructure() : $q;
     }
 
     public function summary(MessageInterface $m): array
@@ -321,10 +355,16 @@ final class Imap
     /** @return array{name: string, mime: string, data: string} */
     public function part(string $folder, int $uid, string $section, int $maxBytes): array
     {
-        if (!preg_match('/^[1-9][0-9]*(\.[1-9][0-9]*)*$/D', $section)) {
-            throw new UserError('Invalid MIME section "' . $section . '" (use the section from read_message)');
-        }
-        $m = $this->fetch($folder, $uid);
+        self::assertSection($section);
+        return $this->partOf($folder, $this->fetch($folder, $uid), $section, $maxBytes);
+    }
+
+    /** Like part(), for a message already fetched (with its structure) from $folder. */
+    public function partOf(string $folder, MessageInterface $m, string $section, int $maxBytes): array
+    {
+        self::assertSection($section);
+        $uid = $m->uid();
+        $this->folder($folder)->select(); // parts are fetched by UID from the selected folder
         $structure = $m->bodyStructure();
         $p = $structure?->find($section);
         if ($p === null && $section === '1' && $structure !== null) {
@@ -371,13 +411,19 @@ final class Imap
             return;
         }
         $conn->copy($target, $uids);
-        $this->expunge($from, $uids);
+        $this->expungeChecked($from, $uids);
     }
 
     /** Permanently removes the given messages (\Deleted + UID EXPUNGE when supported). */
     public function expunge(string $folder, array $uids): void
     {
         $this->assertExist($folder, $uids);
+        $this->expungeChecked($folder, $uids);
+    }
+
+    /** expunge() for UIDs already checked with assertExist(), which left $folder selected. */
+    private function expungeChecked(string $folder, array $uids): void
+    {
         $conn = $this->mailbox()->connection();
         $conn->store(['\\Deleted'], $uids, mode: '+');
         if (in_array('UIDPLUS', $this->capabilities(), true) && $conn instanceof ImapConnection) {
@@ -407,6 +453,13 @@ final class Imap
         $missing = array_diff($uids, $found);
         if ($missing !== []) {
             throw new UserError('UID(s) ' . implode(', ', $missing) . ' not found in "' . $folder . '"');
+        }
+    }
+
+    private static function assertSection(string $section): void
+    {
+        if (!preg_match('/^[1-9][0-9]*(\.[1-9][0-9]*)*$/D', $section)) {
+            throw new UserError('Invalid MIME section "' . $section . '" (use the section from read_message)');
         }
     }
 

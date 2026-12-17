@@ -57,27 +57,7 @@ final class Smtp
             $result += ['smtp_host' => $host, 'smtp_port' => $port];
             $stage = 'connection';
             $c->open($host, $port, $server['encryption'], (bool) $server['validate_cert']);
-            $stage = 'greeting';
-            $c->expect([220]);
-            $stage = 'ehlo';
-            $helo = substr((string) strrchr($from, '@'), 1) ?: 'localhost';
-            $ehlo = $c->cmd('EHLO ' . $helo, [250]);
-            if ($server['encryption'] === 'starttls') {
-                $stage = 'starttls';
-                $c->cmd('STARTTLS', [220]);
-                $c->enableTls((bool) $server['validate_cert']);
-                $ehlo = $c->cmd('EHLO ' . $helo, [250]);
-            }
-            if ($server['username'] !== '') {
-                $stage = 'authentication';
-                if (preg_match('/^250[ -]AUTH[ =].*\bPLAIN\b/mi', $ehlo)) {
-                    $c->cmd('AUTH PLAIN ' . base64_encode("\0" . $server['username'] . "\0" . $server['password']), [235]);
-                } else {
-                    $c->cmd('AUTH LOGIN', [334]);
-                    $c->cmd(base64_encode($server['username']), [334]);
-                    $c->cmd(base64_encode($server['password']), [235]);
-                }
-            }
+            $c->handshake($server, $from, $stage);
             $stage = 'sender';
             $c->cmd('MAIL FROM:<' . Mime::address($from) . '>', [250]);
             $stage = 'recipient';
@@ -120,28 +100,39 @@ final class Smtp
         $c = new self();
         try {
             $c->open($server['host'], (int) $server['port'], $server['encryption'], (bool) $server['validate_cert']);
-            $c->expect([220]);
-            $helo = substr((string) strrchr($from, '@'), 1) ?: 'localhost';
-            $ehlo = $c->cmd('EHLO ' . $helo, [250]);
-            if ($server['encryption'] === 'starttls') {
-                $c->cmd('STARTTLS', [220]);
-                $c->enableTls((bool) $server['validate_cert']);
-                $ehlo = $c->cmd('EHLO ' . $helo, [250]);
-            }
-            if ($server['username'] !== '') {
-                if (preg_match('/^250[ -]AUTH[ =].*\bPLAIN\b/mi', $ehlo)) {
-                    $c->cmd('AUTH PLAIN ' . base64_encode("\0" . $server['username'] . "\0" . $server['password']), [235]);
-                } else {
-                    $c->cmd('AUTH LOGIN', [334]);
-                    $c->cmd(base64_encode($server['username']), [334]);
-                    $c->cmd(base64_encode($server['password']), [235]);
-                }
-            }
+            $stage = '';
+            $c->handshake($server, $from, $stage);
             return ['ok' => true];
         } catch (Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
         } finally {
             $c->close();
+        }
+    }
+
+    /** Greeting, EHLO, optional STARTTLS and AUTH; $stage names the step in progress for error reports. */
+    private function handshake(array $server, string $from, string &$stage): void
+    {
+        $stage = 'greeting';
+        $this->expect([220]);
+        $stage = 'ehlo';
+        $helo = Mime::domain($from) ?: 'localhost';
+        $ehlo = $this->cmd('EHLO ' . $helo, [250]);
+        if ($server['encryption'] === 'starttls') {
+            $stage = 'starttls';
+            $this->cmd('STARTTLS', [220]);
+            $this->enableTls((bool) $server['validate_cert']);
+            $ehlo = $this->cmd('EHLO ' . $helo, [250]);
+        }
+        if ($server['username'] !== '') {
+            $stage = 'authentication';
+            if (preg_match('/^250[ -]AUTH[ =].*\bPLAIN\b/mi', $ehlo)) {
+                $this->cmd('AUTH PLAIN ' . base64_encode("\0" . $server['username'] . "\0" . $server['password']), [235]);
+            } else {
+                $this->cmd('AUTH LOGIN', [334]);
+                $this->cmd(base64_encode($server['username']), [334]);
+                $this->cmd(base64_encode($server['password']), [235]);
+            }
         }
     }
 

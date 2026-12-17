@@ -111,7 +111,7 @@ final class Outbox
         }
         $add = ['Date: ' . date(DATE_RFC2822)];
         if (!$hasId) {
-            $add[] = 'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . substr((string) strrchr($acc['email'], '@'), 1) . '>';
+            $add[] = 'Message-ID: ' . Mime::messageId($acc['email']);
         }
         $body = str_replace(["\r\n", "\n"], ["\n", "\r\n"], $body);
         $r = $this->deliver($acc, implode("\r\n", array_merge($wire, $add)) . "\r\n\r\n" . $body, $rcpt,
@@ -185,14 +185,14 @@ final class Outbox
                 . "\n" . I18n::t($lang, 'quote.date') . ': ' . ($h['date'] ?? '') . "\n" . I18n::t($lang, 'quote.subject') . ': ' . $subject;
             $c['body'] = rtrim($c['body']) . "\n\n" . $head . "\n\n" . $text;
             if ($c['html'] !== null) {
-                $orig = $b['html'] !== '' ? (preg_replace('~^.*<body[^>]*>|</body>.*$~is', '', $b['html']) ?? '') : nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'));
-                $c['html'] .= '<br><br><div>' . nl2br(htmlspecialchars($head, ENT_QUOTES, 'UTF-8')) . '</div>'
+                $orig = $b['html'] !== '' ? (preg_replace('~^.*<body[^>]*>|</body>.*$~is', '', $b['html']) ?? '') : Mime::textToHtml($text);
+                $c['html'] .= '<br><br><div>' . Mime::textToHtml($head) . '</div>'
                     . '<blockquote style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">' . $orig . '</blockquote>';
             }
             if ($forward && ($args['include_attachments'] ?? true) !== false) {
                 $orig = [];
                 foreach ($b['attachments'] as $meta) {
-                    $p = $im->part($folder, $uid, $meta['section'], Mime::MAX_ATTACHMENT_BYTES);
+                    $p = $im->partOf($folder, $m, $meta['section'], Mime::MAX_ATTACHMENT_BYTES);
                     $orig[] = ['name' => Mime::safeFilename($p['name']), 'mime' => $p['mime'], 'data' => $p['data']];
                 }
                 $c['attachments'] = array_merge($orig, $c['attachments']);
@@ -233,6 +233,15 @@ final class Outbox
             }
         }
         return $r;
+    }
+
+    /** Why a tool result is a failed send, or null (sent, waiting for approval, or not a send at all). */
+    public static function failure(array $r): ?string
+    {
+        if (($r['pending_approval'] ?? false) === true || !array_key_exists('sent', $r) || $r['sent'] === true) {
+            return null;
+        }
+        return (string) ($r['error'] ?? 'not sent');
     }
 
     /** SMTP delivery plus copy to Sent. */
