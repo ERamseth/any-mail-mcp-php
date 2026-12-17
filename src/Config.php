@@ -142,9 +142,22 @@ final class Config
         $this->data[$key] = $value;
     }
 
-    public function all(): array
+    /**
+     * Read-modify-save for one stored account. $fn gets the raw stored entry ([] if there is none)
+     * and returns the new entry, or null to remove the account.
+     * @param callable(array): ?array $fn
+     */
+    public function updateAccount(string $email, callable $fn): void
     {
-        return $this->data;
+        $all = $this->get('accounts', []);
+        $raw = $fn(is_array($all[$email] ?? null) ? $all[$email] : []);
+        if ($raw === null) {
+            unset($all[$email]);
+        } else {
+            $all[$email] = $raw;
+        }
+        $this->set('accounts', $all);
+        $this->save();
     }
 
     public function isInstalled(): bool

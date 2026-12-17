@@ -41,30 +41,40 @@ final class Signature
         $compose['html'] ??= null;
         if ($html === null) {
             if ($compose['html'] !== null) {
-                $compose['html'] .= '<br><br>-- <br>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'));
+                $compose['html'] .= '<br><br>-- <br>' . Mime::textToHtml($text);
             }
             return $compose;
         }
         // An HTML signature turns a plain-text message into text + HTML, so the signature renders.
-        $compose['html'] ??= '<div>' . nl2br(htmlspecialchars($body, ENT_QUOTES, 'UTF-8')) . '</div>';
+        $compose['html'] ??= '<div>' . Mime::textToHtml($body) . '</div>';
 
+        if ($sig['images_mode'] !== 'embed') {
+            $compose['html'] .= '<br><br>' . $this->linkImages($html, $sig['images']);
+            return $compose;
+        }
         foreach ($sig['images'] as $key => $file) {
             $path = $this->assetPath((string) $file);
             if ($path === null) {
                 $html = str_replace('cid:' . $key, '', $html);
                 continue;
             }
-            if ($sig['images_mode'] === 'embed') {
-                $cid = $key . '.' . bin2hex(random_bytes(6)) . '@sig';
-                $html = str_replace('cid:' . $key, 'cid:' . $cid, $html);
-                $compose['inline'][] = ['cid' => $cid, 'name' => basename($path),
-                    'mime' => Mime::guessMime($path), 'data' => (string) file_get_contents($path)];
-            } else {
-                $html = str_replace('cid:' . $key, htmlspecialchars($this->assetUrl($path), ENT_QUOTES, 'UTF-8'), $html);
-            }
+            $cid = $key . '.' . bin2hex(random_bytes(6)) . '@sig';
+            $html = str_replace('cid:' . $key, 'cid:' . $cid, $html);
+            $compose['inline'][] = ['cid' => $cid, 'name' => basename($path),
+                'mime' => Mime::guessMime($path), 'data' => (string) file_get_contents($path)];
         }
         $compose['html'] .= '<br><br>' . $html;
         return $compose;
+    }
+
+    /** Points each "cid:key" image at its hosted URL; images whose file is missing are blanked out. */
+    public function linkImages(string $html, array $images): string
+    {
+        foreach ($images as $key => $file) {
+            $path = $this->assetPath((string) $file);
+            $html = str_replace('cid:' . $key, $path !== null ? htmlspecialchars($this->assetUrl($path), ENT_QUOTES, 'UTF-8') : '', $html);
+        }
+        return $html;
     }
 
     /** Plain-text version of an HTML signature; link addresses are written out unless the label already shows them. */

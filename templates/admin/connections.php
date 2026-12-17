@@ -60,7 +60,7 @@ $who = fn (string $id) => $showPerson ? '<div class="muted">' . $e($names[$id] ?
 <?php foreach ($tokens as $hash => $t): ?>
   <tr>
     <td><?= $e($t['name'] ?? 'token') ?></td>
-    <td><?= $who((string) ($t['user'] ?? AnyMailMcp\Users::LEGACY_ADMIN)) ?></td>
+    <td><?= $who(AnyMailMcp\Users::ownerOf($t)) ?></td>
     <td class="muted">created <?= $date((int) ($t['created'] ?? 0)) ?><?php $x = (int) ($t['expires'] ?? 0); ?>
       <?= $x === 0 ? '· no expiry' : ($x < time() ? '· <span class="err-text">expired</span>' : '· valid until ' . $e(date('M j, Y', $x))) ?></td>
     <td><?= $button(['action' => 'delete_token', 'id' => (string) $hash], 'Delete') ?></td>

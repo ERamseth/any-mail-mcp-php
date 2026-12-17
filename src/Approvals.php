@@ -37,15 +37,7 @@ final class Approvals
     public function get(string $id): ?array
     {
         $file = $this->file($id);
-        if ($file === null) {
-            return null;
-        }
-        $item = (new FileStore($file))->transaction(fn (array &$d) => $d);
-        if (($item['expires'] ?? 0) < time()) {
-            $this->remove($id);
-            return null;
-        }
-        return $item === [] ? null : $item;
+        return $file === null ? null : $this->load($file);
     }
 
     /**
@@ -53,9 +45,9 @@ final class Approvals
      */
     public function take(string $id): ?array
     {
-        $item = $this->get($id);
         $file = $this->file($id);
-        if ($item === null || $file === null || !@unlink($file)) {
+        $item = $file === null ? null : $this->load($file);
+        if ($item === null || !@unlink($file)) {
             return null;
         }
         return $item;
@@ -74,7 +66,7 @@ final class Approvals
     {
         $out = [];
         foreach ($this->files($user) as $f) {
-            $item = $this->get(substr(basename($f), 0, 24));
+            $item = $this->load($f);
             if ($item !== null) {
                 $out[] = $item;
             }
@@ -94,6 +86,17 @@ final class Approvals
     {
         $who = $user === null ? '*' : preg_replace('/[^a-z0-9]/', '', $user);
         return glob($this->dir . '/' . str_repeat('[0-9a-f]', 24) . '_' . $who . '.php') ?: [];
+    }
+
+    /** The item stored in $file; null (and the file removed) when it has expired. */
+    private function load(string $file): ?array
+    {
+        $item = (new FileStore($file))->transaction(fn (array &$d) => $d);
+        if (($item['expires'] ?? 0) < time()) {
+            @unlink($file);
+            return null;
+        }
+        return $item === [] ? null : $item;
     }
 
     private function file(string $id): ?string

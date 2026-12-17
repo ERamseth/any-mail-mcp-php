@@ -83,6 +83,13 @@ final class Http
         return $path === '/index.php' ? '/' : $path;
     }
 
+    /** The request body decoded as a JSON object (read up to $max bytes), or null if it is not one. */
+    public static function jsonBody(int $max = 65536): ?array
+    {
+        $v = json_decode((string) file_get_contents('php://input', false, null, 0, $max), true);
+        return is_array($v) ? $v : null;
+    }
+
     public static function method(): string
     {
         return strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));

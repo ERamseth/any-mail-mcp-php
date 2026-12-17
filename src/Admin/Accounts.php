@@ -133,10 +133,7 @@ final class Accounts
 
     private function remove(string $email): never
     {
-        $all = $this->ui->cfg->get('accounts', []);
-        unset($all[$email]);
-        $this->ui->cfg->set('accounts', $all);
-        $this->ui->cfg->save();
+        $this->ui->cfg->updateAccount($email, fn () => null);
         $this->ui->users->setMailboxUsers($email, []);
         $this->ui->session->flash('ok', 'Removed ' . $email . '. No mail was deleted.');
         $this->ui->redirect('/admin');
@@ -234,14 +231,12 @@ final class Accounts
     /** Writes the form fields into the stored account, keeping settings the form does not show (signature, folders ...). */
     private function persist(array $acc): void
     {
-        $all = $this->ui->cfg->get('accounts', []);
-        $raw = is_array($all[$acc['email']] ?? null) ? $all[$acc['email']] : [];
-        foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'safety'] as $k) {
-            $raw[$k] = $acc[$k];
-        }
-        $all[$acc['email']] = $raw;
-        $this->ui->cfg->set('accounts', $all);
-        $this->ui->cfg->save();
+        $this->ui->cfg->updateAccount($acc['email'], function (array $raw) use ($acc): array {
+            foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'safety'] as $k) {
+                $raw[$k] = $acc[$k];
+            }
+            return $raw;
+        });
     }
 
     /**

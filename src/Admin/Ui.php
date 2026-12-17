@@ -48,11 +48,36 @@ final class Ui
         }
     }
 
+    /** Signs a person out of every browser session and every connected app. */
+    public function signOutEverywhere(string $id): void
+    {
+        $this->session->endAll($id);
+        $this->oauth->revokeUser($id);
+    }
+
+    /** @return array<string, string> person id => name */
+    public function userNames(): array
+    {
+        return array_map(fn ($u) => $u['name'], $this->users->all());
+    }
+
+    /**
+     * Whose records a list page shows: people see their own; admins everyone's, or one person's (?person=id).
+     * @param array<string, array> $all people by id
+     */
+    public function personFilter(array $all): ?string
+    {
+        if (!$this->isAdmin()) {
+            return $this->userId();
+        }
+        return isset($_GET['person']) && isset($all[(string) $_GET['person']]) ? (string) $_GET['person'] : null;
+    }
+
     /** Mailboxes the signed-in person sees in the admin area: all for admins, their own otherwise. */
     public function visibleAccounts(): array
     {
         $all = $this->cfg->accounts();
-        return $this->isAdmin() ? $all : array_intersect_key($all, array_flip($this->user()['mailboxes'] ?? []));
+        return $this->isAdmin() ? $all : Users::accountsFor($this->user() ?? [], $all);
     }
 
     /** Pins the site address on the first admin sign-in over HTTPS (see Http::baseUrl). */

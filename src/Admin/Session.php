@@ -79,7 +79,7 @@ final class Session
     public function end(): void
     {
         if ($this->id !== null) {
-            $key = hash('sha256', $this->id);
+            $key = $this->key();
             $this->store->transaction(function (array &$d) use ($key): void {
                 unset($d['sessions'][$key]);
             });
@@ -91,7 +91,7 @@ final class Session
     /** Id of the signed-in person (sessions from before Users belong to the migrated admin). */
     public function userId(): ?string
     {
-        return $this->valid() ? (string) ($this->record['user'] ?? \AnyMailMcp\Users::LEGACY_ADMIN) : null;
+        return $this->valid() ? \AnyMailMcp\Users::ownerOf($this->record) : null;
     }
 
     /** Ends every session of one person (password change, removal). */
@@ -99,7 +99,7 @@ final class Session
     {
         $this->store->transaction(function (array &$d) use ($user): void {
             foreach ($d['sessions'] ?? [] as $k => $s) {
-                if (($s['user'] ?? \AnyMailMcp\Users::LEGACY_ADMIN) === $user) {
+                if (\AnyMailMcp\Users::ownerOf($s) === $user) {
                     unset($d['sessions'][$k]);
                 }
             }
@@ -119,7 +119,7 @@ final class Session
 
     public function flash(string $kind, string $message): void
     {
-        $key = hash('sha256', (string) $this->id);
+        $key = $this->key();
         $this->store->transaction(function (array &$d) use ($key, $kind, $message): void {
             if (isset($d['sessions'][$key])) {
                 $d['sessions'][$key]['flash'][] = [$kind, $message];
@@ -130,7 +130,7 @@ final class Session
     /** @return list<array{0: string, 1: string}> */
     public function takeFlash(): array
     {
-        $key = hash('sha256', (string) $this->id);
+        $key = $this->key();
         return $this->store->transaction(function (array &$d) use ($key): array {
             $f = $d['sessions'][$key]['flash'] ?? [];
             if (isset($d['sessions'][$key])) {
@@ -148,24 +148,31 @@ final class Session
 
     public function set(string $key, mixed $value): void
     {
-        $sid = hash('sha256', (string) $this->id);
+        $sid = $this->key();
         $this->store->transaction(function (array &$d) use ($sid, $key, $value): void {
-            if (!isset($d['sessions'][$sid])) {
-                return;
-            }
-            if ($value === null) {
-                unset($d['sessions'][$sid]['data'][$key]);
-            } else {
-                $d['sessions'][$sid]['data'][$key] = $value;
+            if (isset($d['sessions'][$sid])) {
+                self::put($d['sessions'][$sid], $key, $value);
             }
         });
         if ($this->record !== null) {
-            if ($value === null) {
-                unset($this->record['data'][$key]);
-            } else {
-                $this->record['data'][$key] = $value;
-            }
+            self::put($this->record, $key, $value);
         }
+    }
+
+    /** Sets $record['data'][$key], or removes it when $value is null. */
+    private static function put(array &$record, string $key, mixed $value): void
+    {
+        if ($value === null) {
+            unset($record['data'][$key]);
+        } else {
+            $record['data'][$key] = $value;
+        }
+    }
+
+    /** Storage key of this session: the hash of its id, so the store never holds usable session ids. */
+    private function key(): string
+    {
+        return hash('sha256', (string) $this->id);
     }
 
     private function cookie(string $value, int $expires): void

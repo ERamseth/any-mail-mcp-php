@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace AnyMailMcp\Setup;
 
+use AnyMailMcp\Mail\Mime;
+
 /**
  * What users of well-known providers must do before IMAP/SMTP sign-in works.
  * Matched on the e-mail domain and on the detected server names.
@@ -31,7 +33,7 @@ final class ProviderHints
     /** @return list<array{provider: string, hint: string, url: ?string}> */
     public static function for(string $email, string ...$hosts): array
     {
-        $haystack = strtolower(substr((string) strrchr($email, '@'), 1) . ' ' . implode(' ', $hosts));
+        $haystack = strtolower(Mime::domain($email) . ' ' . implode(' ', $hosts));
         $out = [];
         foreach (self::HINTS as $pattern => [$provider, $hint, $url]) {
             if (preg_match($pattern, $haystack)) {

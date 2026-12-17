@@ -71,8 +71,7 @@ final class People
         }
         $name = $this->ui->users->get($id)['name'] ?? '';
         $this->ui->users->remove($id);
-        $this->ui->session->endAll($id);
-        $this->ui->oauth->revokeUser($id);
+        $this->ui->signOutEverywhere($id);
         $this->ui->session->flash('ok', 'Removed ' . $name . '. Their apps lost access immediately.');
         return null;
     }

@@ -35,7 +35,7 @@ final class Connections
                     break;
                 case 'delete_token':
                     $this->updateTokens(function (array &$t) use ($id, $scope): void {
-                        if (isset($t[$id]) && ($scope === null || ($t[$id]['user'] ?? Users::LEGACY_ADMIN) === $scope)) {
+                        if (isset($t[$id]) && ($scope === null || Users::ownerOf($t[$id]) === $scope)) {
                             unset($t[$id]);
                         }
                     });
@@ -59,13 +59,14 @@ final class Connections
             }
         }
         $tokens = array_filter((array) $ui->cfg->get('api_tokens', []),
-            fn ($t) => $scope === null || ($t['user'] ?? Users::LEGACY_ADMIN) === $scope);
+            fn ($t) => $scope === null || Users::ownerOf($t) === $scope);
+        $names = $ui->userNames();
         $ui->page('Connections', 'connections', [
             'clients' => $ui->oauth->clients($scope),
             'tokens' => $tokens,
             'newToken' => $newToken,
-            'names' => array_map(fn ($u) => $u['name'], $ui->users->all()),
-            'showPerson' => $scope === null && count($ui->users->all()) > 1,
+            'names' => $names,
+            'showPerson' => $scope === null && count($names) > 1,
             'mcpUrl' => $ui->url('/mcp'),
             'manual' => $manual,
             'manualError' => $manualError,

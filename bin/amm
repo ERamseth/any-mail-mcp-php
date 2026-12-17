@@ -86,10 +86,7 @@ switch ($cmd) {
         foreach (Account::PERMISSIONS as $p) {
             $acc['permissions'][$p] = $yes('Allow ' . $p . '?', false);
         }
-        $accounts = $cfg->get('accounts', []);
-        $accounts[$email] = $acc;
-        $cfg->set('accounts', $accounts);
-        $cfg->save();
+        $cfg->updateAccount($email, fn () => $acc);
         echo "Saved $email. Test it with: php bin/amm test $email\n";
         break;
 
@@ -116,10 +113,7 @@ switch ($cmd) {
         break;
 
     case 'remove-account':
-        $accounts = $cfg->get('accounts', []);
-        unset($accounts[strtolower($argv[2] ?? '')]);
-        $cfg->set('accounts', $accounts);
-        $cfg->save();
+        $cfg->updateAccount(strtolower($argv[2] ?? ''), fn () => null);
         echo "Removed.\n";
         break;
 

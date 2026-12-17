@@ -17,9 +17,9 @@ final class UpdateCheck
 
     private readonly FileStore $store;
 
-    public function __construct(private readonly Config $cfg, ?string $dataDir = null)
+    public function __construct(private readonly Config $cfg)
     {
-        $this->store = new FileStore(($dataDir ?? $cfg->dataDir) . '/update.php');
+        $this->store = new FileStore($cfg->dataDir . '/update.php');
     }
 
     public function enabled(): bool

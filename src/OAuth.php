@@ -68,7 +68,7 @@ final class OAuth
 
     /**
      * For a valid access token (OAuth or static API token) of an existing person:
-     * [client => id or "api:<name>", app => display name, user => person id]; else null.
+     * [client => id or "api:<name>", app => display name, user => person id, person => that person's record]; else null.
      */
     public function authenticate(?string $token): ?array
     {
@@ -77,12 +77,13 @@ final class OAuth
         }
         $hash = hash('sha256', $token);
         $api = $this->cfg->get('api_tokens', []);
-        if (is_array($api) && isset($api[$hash]) && (int) ($api[$hash]['expires'] ?? 0) !== 0 && $api[$hash]['expires'] < time()) {
-            return null;
-        }
-        if (is_array($api) && isset($api[$hash])) {
-            $r = ['client' => 'api:' . ($api[$hash]['name'] ?? 'token'), 'app' => 'Token "' . ($api[$hash]['name'] ?? 'token') . '"',
-                'user' => (string) ($api[$hash]['user'] ?? Users::LEGACY_ADMIN)];
+        $apiToken = is_array($api) && is_array($api[$hash] ?? null) ? $api[$hash] : null;
+        if ($apiToken !== null) {
+            if ((int) ($apiToken['expires'] ?? 0) !== 0 && $apiToken['expires'] < time()) {
+                return null;
+            }
+            $name = $apiToken['name'] ?? 'token';
+            $r = ['client' => 'api:' . $name, 'app' => 'Token "' . $name . '"', 'user' => Users::ownerOf($apiToken)];
         } elseif (preg_match('/^[a-f0-9]{64}$/D', $token)) {
             $r = $this->store->transaction(function (array &$d) use ($hash): ?array {
                 $this->purge($d);
@@ -90,7 +91,7 @@ final class OAuth
                 if (($t['kind'] ?? '') !== 'access') {
                     return null;
                 }
-                $user = (string) ($t['user'] ?? Users::LEGACY_ADMIN);
+                $user = Users::ownerOf($t);
                 if (isset($d['clients'][$t['client']])) {
                     $d['clients'][$t['client']]['last_used'] = time();
                     $d['clients'][$t['client']]['users'][$user] = time();
@@ -100,18 +101,19 @@ final class OAuth
         } else {
             return null;
         }
-        return $r !== null && (new Users($this->cfg))->get($r['user']) !== null ? $r : null;
+        $person = $r !== null ? (new Users($this->cfg))->get($r['user']) : null;
+        return $person !== null ? $r + ['person' => $person] : null;
     }
 
     // ---------------------------------------------------------------- registration (RFC 7591)
 
-    public function register(string $base): never
+    public function register(): never
     {
         if (Http::method() !== 'POST') {
             $this->error('invalid_request', 'POST required', 405);
         }
-        $in = json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true);
-        if (!is_array($in)) {
+        $in = Http::jsonBody();
+        if ($in === null) {
             $this->error('invalid_client_metadata', 'JSON body required');
         }
         $uris = $in['redirect_uris'] ?? null;
@@ -295,14 +297,14 @@ final class OAuth
 
     // ---------------------------------------------------------------- token endpoint
 
-    public function token(string $base): never
+    public function token(): never
     {
         if (Http::method() !== 'POST') {
             $this->error('invalid_request', 'POST required', 405);
         }
         $p = $_POST;
         if ($p === [] && str_contains((string) ($_SERVER['CONTENT_TYPE'] ?? ''), 'json')) {
-            $p = (array) json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true);
+            $p = Http::jsonBody() ?? [];
         }
         [$clientId, $secret] = $this->clientCredentials($p);
         $grant = (string) ($p['grant_type'] ?? '');
@@ -326,7 +328,7 @@ final class OAuth
                     || !hash_equals($c['challenge'], self::b64url(hash('sha256', $verifier, true)))) {
                     return ['error' => 'invalid_grant'];
                 }
-                return $this->issue($d, $clientId, (string) ($c['user'] ?? Users::LEGACY_ADMIN));
+                return $this->issue($d, $clientId, Users::ownerOf($c));
             }
             if ($grant === 'refresh_token') {
                 $key = hash('sha256', (string) ($p['refresh_token'] ?? ''));
@@ -335,7 +337,7 @@ final class OAuth
                     return ['error' => 'invalid_grant'];
                 }
                 unset($d['tokens'][$key]);
-                return $this->issue($d, $clientId, (string) ($r['user'] ?? Users::LEGACY_ADMIN));
+                return $this->issue($d, $clientId, Users::ownerOf($r));
             }
             return ['error' => 'unsupported_grant_type'];
         });
@@ -383,7 +385,7 @@ final class OAuth
             $live = [];
             foreach ($d['tokens'] ?? [] as $t) {
                 if (in_array($t['kind'] ?? '', ['access', 'refresh'], true)) {
-                    $live[$t['client'] . '|' . ($t['user'] ?? Users::LEGACY_ADMIN)] = true;
+                    $live[$t['client'] . '|' . Users::ownerOf($t)] = true;
                 }
             }
             $out = [];
@@ -404,7 +406,7 @@ final class OAuth
     {
         $this->store->transaction(function (array &$d) use ($id, $user): void {
             foreach ($d['tokens'] ?? [] as $k => $t) {
-                if (($t['client'] ?? null) === $id && ($user === null || ($t['user'] ?? Users::LEGACY_ADMIN) === $user)) {
+                if (($t['client'] ?? null) === $id && ($user === null || Users::ownerOf($t) === $user)) {
                     unset($d['tokens'][$k]);
                 }
             }
@@ -421,7 +423,7 @@ final class OAuth
     {
         $this->store->transaction(function (array &$d) use ($user): void {
             foreach ($d['tokens'] ?? [] as $k => $t) {
-                if (($t['user'] ?? Users::LEGACY_ADMIN) === $user) {
+                if (Users::ownerOf($t) === $user) {
                     unset($d['tokens'][$k]);
                 }
             }
