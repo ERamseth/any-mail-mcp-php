@@ -83,21 +83,31 @@ final class Outbox
         Account::requirePermission($acc, 'send', 'Sending');
         $im = $this->mail->imap($acc);
         $drafts = $im->requireSpecial('drafts');
-        $folder ??= $drafts;
+        // Only drafts: pointed at received mail, this would resend someone else's message.
+        if ($folder !== null && strcasecmp($folder, $drafts) !== 0) {
+            throw new UserError('send_draft only sends from the drafts folder (' . $drafts . ')');
+        }
+        $folder = $drafts;
         $m = $im->raw($folder, $uid);
         $raw = (string) $m;
         // Only a real draft is removed after sending; any other message it was pointed at stays where it is.
-        $removable = strcasecmp($folder, $drafts) === 0 && Imap::hasFlag($m, '\\draft');
+        $removable = Imap::hasFlag($m, '\\draft');
         [$head, $body] = array_pad(preg_split('/\r?\n\r?\n/', $raw, 2), 2, '');
         $lines = preg_split('/\r?\n(?![ \t])/', rtrim($head)) ?: [];
-        $h = Mime::parseHeaders($head);
-        $from = Mime::addressList(self::addrs($h['from'] ?? ''), 'from');
-        if ($from === [] || strcasecmp($from[0], $acc['email']) !== 0) {
-            throw new UserError('Draft sender (' . ($from[0] ?? 'none') . ') does not match this account');
+        // Addresses as a MIME parser reads them (like the approval page), so that text in a quoted
+        // display name ("x@evil.test" <y@corp.test>) is never taken for an address.
+        $parsed = \ZBateson\MailMimeParser\Message::from($head . "\r\n\r\n", false);
+        $emails = function (string $k) use ($parsed): array {
+            $h = $parsed->getHeader($k);
+            return $h instanceof \ZBateson\MailMimeParser\Header\AddressHeader ? array_map(fn ($a) => $a->getEmail(), $h->getAddresses()) : [];
+        };
+        $from = Mime::addressList($emails('from'), 'from');
+        if (count($from) !== 1 || strcasecmp($from[0], $acc['email']) !== 0) {
+            throw new UserError('Draft sender (' . (implode(', ', $from) ?: 'none') . ') does not match this account');
         }
         $rcpt = [];
         foreach (['to', 'cc', 'bcc'] as $k) {
-            $rcpt = array_merge($rcpt, Mime::addressList(self::addrs(Mime::decodeHeader($h[$k] ?? '')), $k));
+            $rcpt = array_merge($rcpt, Mime::addressList($emails($k), $k));
         }
         $rcpt = array_values(array_unique($rcpt));
         if ($rcpt === []) {
@@ -124,7 +134,7 @@ final class Outbox
         $r = $this->deliver($acc, Mime::withoutBcc($message), $rcpt, $message, $removable ? ['folder' => $folder, 'uid' => $uid] : null);
         if ($r['sent'] === true && !$removable) {
             $r['draft_removed'] = false;
-            $r['note'] = 'The message was kept in ' . $folder . ' because it is not a draft in the Drafts folder.';
+            $r['note'] = 'The message was kept in ' . $folder . ' because it is not marked as a draft.';
         } elseif ($r['sent'] === true) {
             try {
                 $im->expunge($folder, [$uid]);
@@ -235,7 +245,8 @@ final class Outbox
     public function sendApproved(array $acc, array $item, ?SendGuard $record = null): array
     {
         Account::requirePermission($acc, 'send', 'Sending'); // it may have been switched off while the e-mail waited
-        $r = $this->transmit($acc, Mime::withoutBcc($item['message']), $item['recipients'], $item['message']);
+        $message = isset($item['message_base64']) ? (string) base64_decode((string) $item['message_base64'], true) : (string) ($item['message'] ?? '');
+        $r = $this->transmit($acc, Mime::withoutBcc($message), $item['recipients'], $message);
         if ($r['sent'] === true) {
             $record?->recordSent($acc['email'], $item['recipients']);
             if (is_array($item['draft'] ?? null)) {
@@ -334,17 +345,6 @@ final class Outbox
             $out[] = ['name' => $name, 'mime' => $mime, 'data' => $data];
         }
         Mime::checkBudget($out);
-        return $out;
-    }
-
-    /** Plain addresses from a header value like 'A <a@x>, "B, C" <b@y>, c@z'. */
-    private static function addrs(string $value): array
-    {
-        preg_match_all('/<([^<>\s]+@[^<>\s]+)>|([^\s<>,;"]+@[^\s<>,;"]+)/', $value, $m);
-        $out = [];
-        foreach ($m[1] as $i => $angle) {
-            $out[] = $angle !== '' ? $angle : $m[2][$i];
-        }
         return $out;
     }
 

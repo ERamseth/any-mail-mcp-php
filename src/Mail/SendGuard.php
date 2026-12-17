@@ -124,7 +124,8 @@ final class SendGuard
     {
         $summary = self::summarize($stored);
         $id = $this->queue($acc, 'send', $reason, ['summary' => $summary,
-            'message' => $stored, 'recipients' => array_values($recipients), 'new_recipients' => $new, 'draft' => $draft]);
+            // Base64: a stored draft may be 8-bit text in another charset, which JSON cannot hold.
+            'message_base64' => base64_encode($stored), 'recipients' => array_values($recipients), 'new_recipients' => $new, 'draft' => $draft]);
         return $this->pending($acc, $id, $reason) + ['to' => $summary['to'], 'subject' => $summary['subject']];
     }
 

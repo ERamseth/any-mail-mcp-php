@@ -51,7 +51,7 @@ final class Users
         $login = strtolower(trim($login));
         foreach ($this->all() as $id => $u) {
             if ($login !== '' && $u['login'] === $login) {
-                return $id;
+                return (string) $id; // ids of older installations may be all digits, which PHP keys turn into ints
             }
         }
         return null;
@@ -96,7 +96,8 @@ final class Users
         if ($this->idByLogin($login) !== null) {
             throw new UserError($login . ' already has an account.');
         }
-        $id = bin2hex(random_bytes(6));
+        // Never all digits: PHP would turn such an array key into an int.
+        $id = 'u' . bin2hex(random_bytes(6));
         $users = (array) $this->cfg->get('users', []);
         $users[$id] = ['name' => trim($name) ?: $login, 'login' => $login, 'role' => in_array($role, self::ROLES, true) ? $role : 'user',
             'password_hash' => $password !== null ? password_hash($password, PASSWORD_DEFAULT) : null,
@@ -130,7 +131,7 @@ final class Users
         $hash = hash('sha256', $token);
         foreach ($this->all() as $id => $u) {
             if ($u['invite_hash'] !== null && hash_equals($u['invite_hash'], $hash) && $u['invite_exp'] > time()) {
-                return $id;
+                return (string) $id;
             }
         }
         return null;
@@ -216,7 +217,7 @@ final class Users
     /** @return list<string> ids of the people who may use a mailbox */
     public function usersOf(string $mailbox): array
     {
-        return array_keys(array_filter($this->all(), fn ($u) => in_array($mailbox, $u['mailboxes'], true)));
+        return array_map('strval', array_keys(array_filter($this->all(), fn ($u) => in_array($mailbox, $u['mailboxes'], true))));
     }
 
     /**
@@ -237,7 +238,7 @@ final class Users
 
     public function isLastAdmin(string $id): bool
     {
-        $admins = array_keys(array_filter($this->all(), fn ($u) => $u['role'] === 'admin'));
+        $admins = array_map('strval', array_keys(array_filter($this->all(), fn ($u) => $u['role'] === 'admin')));
         return $admins === [$id];
     }
 

@@ -247,7 +247,7 @@ final class Admin
                 $ui->users->setPassword($ui->userId(), $ui->post('password'));
                 $ui->signOutEverywhere($ui->userId()); // apps connected with the old password must sign in again
                 $ui->session->start($ui->userId());
-                $ui->session->flash('ok', 'Password changed. For safety, all your apps were signed out – reconnect Claude or ChatGPT with the new password.');
+                $ui->session->flash('ok', 'Password changed. For safety, all your apps were signed out and your access tokens deleted – reconnect Claude or ChatGPT with the new password.');
                 $ui->redirect('/admin/profile');
             }
         }

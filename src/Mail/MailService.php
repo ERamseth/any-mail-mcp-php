@@ -120,11 +120,14 @@ final class MailService
         $h = Mime::parseHeaders($im->rawHeader($m));
         $body = $im->body($m);
         $out = ['account' => $acc['email'], 'folder' => $folder] + $im->summary($m);
+        // Header text a sender controls: invisible characters are removed (summary() does it for subject, from and to).
+        $hidden = 0;
+        Visible::cleanAll([(string) $m->subject(), Imap::fmt($m->from()), implode(', ', array_map([Imap::class, 'fmt'], $m->to()))], $hidden);
         if ($cc = $m->cc()) {
-            $out['cc'] = implode(', ', array_map([Imap::class, 'fmt'], $cc));
+            $out['cc'] = Visible::cleanAll(implode(', ', array_map([Imap::class, 'fmt'], $cc)), $hidden);
         }
         if ($rt = $m->replyTo()) {
-            $out['reply_to'] = Imap::fmt($rt);
+            $out['reply_to'] = Visible::cleanAll(Imap::fmt($rt), $hidden);
         }
         $out['message_id'] = Mime::messageIds($h['message-id'] ?? '')[0] ?? null;
         $marker = bin2hex(random_bytes(4));
@@ -139,7 +142,10 @@ final class MailService
         }
         $out['attachments'] = $body['attachments'];
         if ($inv = Invites::find($im, $folder, $m, $body)) {
-            $out['invite'] = Invite::public($inv);
+            $out['invite'] = Visible::cleanAll(Invite::public($inv), $hidden);
+        }
+        if ($hidden > 0) {
+            $out['safety_warnings'][] = $hidden . ' invisible characters were removed from the sender, recipients, subject or invitation.';
         }
         if ($markSeen && !$out['seen']) {
             $im->setFlags($folder, [$uid], ['seen' => true]);
@@ -197,7 +203,7 @@ final class MailService
         uasort($found, fn ($x, $y) => [strtotime($x['date']) ?: 0, $depth[$x['message_id']]]
             <=> [strtotime($y['date']) ?: 0, $depth[$y['message_id']]]);
         $list = array_values($found);
-        $out = ['account' => $acc['email'], 'subject' => $core, 'count' => count($list)];
+        $out = ['account' => $acc['email'], 'subject' => Visible::cleanText($core)[0], 'count' => count($list)];
         return $out + ($includeBodies ? ['content_notice' => self::notice($marker)] : []) + ['messages' => $list];
     }
 

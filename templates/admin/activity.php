@@ -9,7 +9,7 @@
   <?php if ($people !== []): ?>
   <select name="person" aria-label="Person">
     <option value="">Everyone</option>
-    <?php foreach ($people as $id => $n): ?><option value="<?= $e($id) ?>"<?= $id === $person ? ' selected' : '' ?>><?= $e($n) ?></option><?php endforeach ?>
+    <?php foreach ($people as $id => $n): ?><option value="<?= $e($id) ?>"<?= (string) $id === $person ? ' selected' : '' ?>><?= $e($n) ?></option><?php endforeach ?>
   </select>
   <?php endif ?>
   <label class="check"><input type="checkbox" name="changes" value="1"<?= $changes ? ' checked' : '' ?>> Only changes (sent, drafts, moved, deleted …)</label>

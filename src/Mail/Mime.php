@@ -45,7 +45,7 @@ final class Mime
             $headers[] = 'References: ' . implode("\r\n ", $c['references']);
         }
         array_push($headers,
-            'Subject: ' . self::encodedWord($subject),
+            'Subject: ' . self::subject($subject),
             'Date: ' . date(DATE_RFC2822),
             'Message-ID: ' . self::messageId($fromEmail),
             'MIME-Version: 1.0',
@@ -112,10 +112,21 @@ final class Mime
     public static function attachmentPart(array $att, string $boundary): string
     {
         $n = $att['name'];
-        $ascii = preg_match('/^[\x20-\x7e]*$/', $n) === 1;
-        $disp = 'Content-Disposition: attachment; filename="' . self::encodedWord($n, fold: false) . '"'
-            . ($ascii ? '' : "; filename*=UTF-8''" . rawurlencode($n));
-        return '--' . $boundary . "\r\nContent-Type: " . $att['mime'] . '; name="' . self::encodedWord($n, fold: false) . "\"\r\n"
+        // Every parameter on its own line and long names split, so no header line gets near the
+        // 998-character limit: encoded words (read by most programs) plus RFC 2231 continuations.
+        $quoted = '"' . (preg_match('/^[\x20-\x7e]*$/', $n) === 1 ? $n : self::encodedWord($n)) . '"';
+        $disp = 'Content-Disposition: attachment;' . "\r\n filename=" . $quoted;
+        if (preg_match('/^[\x20-\x7e]*$/', $n) !== 1) {
+            preg_match_all('/(?:%[0-9A-F]{2}|[^%]){1,20}/', rawurlencode($n), $chunks);
+            if (count($chunks[0]) === 1) {
+                $disp .= ";\r\n filename*=UTF-8''" . $chunks[0][0];
+            } else {
+                foreach ($chunks[0] as $i => $chunk) {
+                    $disp .= ";\r\n filename*" . $i . '*=' . ($i === 0 ? "UTF-8''" : '') . $chunk;
+                }
+            }
+        }
+        return '--' . $boundary . "\r\nContent-Type: " . $att['mime'] . ";\r\n name=" . $quoted . "\r\n"
             . $disp . "\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($att['data']), 76, "\r\n");
     }
 
@@ -193,14 +204,43 @@ final class Mime
      * RFC 2047 encoded word(s) for non-ASCII text. Folded into words of at most 75 characters on separate lines
      * (RFC 2047 limit; keeps long subjects under the line limit), except inside quoted parameters ($fold false).
      */
-    public static function encodedWord(string $s, bool $phrase = false, bool $fold = true): string
+    public static function encodedWord(string $s, bool $phrase = false): string
     {
         if (preg_match('/^[\x20-\x7e]*$/', $s)) {
             return $phrase && preg_match('/[()<>@,;:\\\\".\[\]]/', $s) ? '"' . $s . '"' : $s;
         }
-        if (!$fold || !mb_check_encoding($s, 'UTF-8')) {
+        if (!mb_check_encoding($s, 'UTF-8')) {
             return '=?UTF-8?B?' . base64_encode($s) . '?=';
         }
+        return self::base64Words($s);
+    }
+
+    /** The subject, folded at spaces when long (a word too long for one line is encoded instead). */
+    private static function subject(string $s): string
+    {
+        if (preg_match('/^[\x20-\x7e]*$/', $s) !== 1) {
+            return self::encodedWord($s);
+        }
+        if (strlen($s) <= 70) {
+            return $s;
+        }
+        $words = explode(' ', $s);
+        if (max(array_map('strlen', $words)) > 900) {
+            return self::base64Words($s);
+        }
+        $lines = [''];
+        foreach ($words as $i => $w) {
+            if ($i > 0 && $w !== '' && strlen(end($lines)) + strlen($w) > 76 && trim(end($lines)) !== '') {
+                $lines[] = '';
+            }
+            $lines[array_key_last($lines)] .= ($i > 0 ? ' ' : '') . $w;
+        }
+        return implode("\r\n", $lines); // each continuation line starts with the space that separated the words
+    }
+
+    /** UTF-8 text as encoded words of at most 45 bytes, one per line. */
+    private static function base64Words(string $s): string
+    {
         $words = [''];
         foreach (mb_str_split($s) as $ch) {
             if (strlen(end($words) . $ch) > 45) { // 45 bytes = 60 base64 characters + 12 for =?UTF-8?B??=

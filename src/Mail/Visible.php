@@ -57,6 +57,22 @@ final class Visible
     }
 
     /**
+     * cleanText() for every string in a value (e.g. an invitation's fields); adds the number removed to $removed.
+     */
+    public static function cleanAll(mixed $v, int &$removed): mixed
+    {
+        if (is_string($v)) {
+            [$v, $n] = self::cleanText($v);
+            $removed += $n;
+        } elseif (is_array($v)) {
+            foreach ($v as $k => $x) {
+                $v[$k] = self::cleanAll($x, $removed);
+            }
+        }
+        return $v;
+    }
+
+    /**
      * Visible text of an HTML body and how many characters were hidden.
      * @return array{0: string, 1: int}
      */
