@@ -14,7 +14,11 @@ namespace AnyMailMcp;
  *   folders      [sent, drafts, trash]   null = detect (SPECIAL-USE flags, then common names)
  *   permissions  [send, move, delete, folders]   all false by default; drafts and flags are always allowed
  *   signature    [text, html, images => [key => file], images_mode => link|embed]
+ *   plain_text   true: e-mails and drafts written here have no HTML version (see Outbox::compose)
+ *   plain_text_reading   true: the AI gets text only – no raw HTML or files, attachments only from confirmed trusted senders
+ *                (see MailService::getAttachment, Mail\SenderCheck)
  *   safety       [approval: new|always|never, trusted: [address or @domain], max_per_hour, max_bulk]   see SendGuard
+ *                auth_server: the mail server's name in its Authentication-Results headers   see Mail\SenderCheck
  */
 final class Account
 {
@@ -52,6 +56,8 @@ final class Account
             'save_sent' => is_bool($a['save_sent'] ?? null) ? $a['save_sent']
                 // These providers file messages sent over SMTP into Sent themselves; appending would duplicate them.
                 : !preg_match('/(^|\.)(gmail\.com|googlemail\.com|office365\.com|outlook\.com)$/', strtolower((string) ($a['smtp']['host'] ?? ''))),
+            'plain_text' => ($a['plain_text'] ?? false) === true,
+            'plain_text_reading' => ($a['plain_text_reading'] ?? false) === true,
             'safety' => [
                 'approval' => in_array($a['safety']['approval'] ?? null, Mail\SendGuard::MODES, true) ? $a['safety']['approval'] : 'new',
                 'trusted' => array_values(array_unique(array_filter(array_map(
@@ -60,6 +66,8 @@ final class Account
                 ), fn ($t) => preg_match('/^(@?[a-z0-9.-]+\.[a-z]{2,}|[^@\s]+@[a-z0-9.-]+\.[a-z]{2,})$/', $t) === 1))),
                 'max_per_hour' => max(1, min(500, (int) ($a['safety']['max_per_hour'] ?? 10))),
                 'max_bulk' => max(1, min(1000, (int) ($a['safety']['max_bulk'] ?? 50))),
+                'auth_server' => preg_match('/^\.?[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/D', $server = strtolower(trim((string) ($a['safety']['auth_server'] ?? ''))))
+                    ? $server : '',
             ],
             'signature' => [
                 'text' => self::str($a['signature']['text'] ?? null),
@@ -72,6 +80,30 @@ final class Account
                 'images_mode' => ($a['signature']['images_mode'] ?? 'link') === 'embed' ? 'embed' : 'link',
             ],
         ];
+    }
+
+    /**
+     * Whether an address counts as trusted for this mailbox: listed under the safety rules (itself or its domain), or a
+     * colleague on the same domain, unless that is a public provider.
+     * A domain only counts for a plain address: routing in the part before the @ ("x%evil.com@",
+     * "evil.com!x@", "\"x@evil.com\"@") can make the mail server pass the e-mail on to another domain.
+     */
+    public static function trusts(array $acc, string $address): bool
+    {
+        $address = strtolower($address);
+        if (substr_count($address, '@') !== 1 || strpbrk($address, '%!"\\') !== false) {
+            return false;
+        }
+        $domain = Mail\Mime::domain($address);
+        if ($domain !== '' && $domain === Mail\Mime::domain($acc['email']) && !Mail\PublicProviders::has($domain)) {
+            return true;
+        }
+        foreach ($acc['safety']['trusted'] as $t) {
+            if ($t === $address || ltrim($t, '@') === $domain) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Copy of the account with decrypted server passwords, for connecting. */

@@ -9,6 +9,7 @@ $q = '?email=' . rawurlencode($acc['email']);
 <?= $view('partials/mailbox-tabs', ['ui' => $ui, 'email' => $acc['email'], 'current' => 'signature']) ?>
 <?php endif ?>
 <?php if ($error): ?><div class="alert err"><?= $e($error) ?></div><?php endif ?>
+<?php if ($acc['plain_text'] ?? false): ?><div class="info">This mailbox sends plain text only: e-mails get the text version of the signature, without formatting and pictures.</div><?php endif ?>
 
 <?php if ($uses): ?>
 <h2>Your personal signature</h2>

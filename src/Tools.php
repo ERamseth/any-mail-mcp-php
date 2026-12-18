@@ -70,7 +70,7 @@ final class Tools
         $compose = [
             'to' => $s('Comma-separated addresses'), 'cc' => $s('Comma-separated addresses'), 'bcc' => $s('Comma-separated addresses'),
             'subject' => $s(), 'body' => $s('Plain-text body'),
-            'html' => $s('Optional HTML body; the message then has a text and an HTML version'),
+            'html' => $s('Optional HTML body; the message then has a text and an HTML version. Not used for mailboxes with sends_plain_text_only (see list_accounts)'),
             'signature' => $b('Append the account signature, if configured (default true)'),
             'attachments' => $attachments,
         ];
@@ -95,10 +95,10 @@ final class Tools
             ['list_messages', 'List or search messages in a folder, newest first, with optional filters (sender, subject, text, dates, unread, flagged) and paging (limit 1–100, default 20).' . self::UNTRUSTED,
                 $acc + $fld + $filters, ['account'], $ro],
             ['read_message', 'Read a message: headers, text, attachment list (with sections for get_attachment) and calendar invitation details. Does not mark it read unless mark_seen is true.' . self::UNTRUSTED,
-                $acc + $fld + ['uid' => $i(), 'mark_seen' => $b('Mark the message as read'), 'include_html' => $b('Also return the raw HTML body')], ['account', 'uid'], $ro],
+                $acc + $fld + ['uid' => $i(), 'mark_seen' => $b('Mark the message as read'), 'include_html' => $b('Also return the raw HTML body (not for mailboxes with reads_plain_text_only, see list_accounts)')], ['account', 'uid'], $ro],
             ['get_thread', 'Show the whole conversation of a message (this folder, INBOX and Sent), oldest first.' . self::UNTRUSTED,
                 $acc + $fld + ['uid' => $i(), 'include_bodies' => $b('Include message texts (truncated)')], ['account', 'uid'], $ro],
-            ['get_attachment', 'Read an attachment: text from PDF, DOCX, XLSX, CSV, TXT and similar; JPEG/PNG/GIF/WebP as an image (large photos are downscaled). format: auto (default), text, image or base64.' . self::UNTRUSTED,
+            ['get_attachment', 'Read an attachment: text from PDF, DOCX, XLSX, CSV, TXT and similar; JPEG/PNG/GIF/WebP as an image (large photos are downscaled). format: auto (default), text, image or base64. Mailboxes with reads_plain_text_only open attachments only from trusted, confirmed senders, and never as base64.' . self::UNTRUSTED,
                 $acc + $fld + ['uid' => $i(), 'section' => $s('MIME section from read_message attachments'), 'format' => ['type' => 'string', 'enum' => ['auto', 'text', 'image', 'base64']]],
                 ['account', 'uid', 'section'], $ro],
             ['set_flags', 'Mark messages read/unread, flagged/unflagged or answered.',

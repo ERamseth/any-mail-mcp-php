@@ -38,6 +38,16 @@ final class Outbox
         if ($c['body'] === '' && $c['html'] === null) {
             throw new UserError('body (or html) is required');
         }
+        if ($acc['plain_text'] && $c['html'] !== null) {
+            // The mailbox sends text only. HTML alone becomes text, with the link addresses written out.
+            $c['note'] = $c['body'] === '' ? 'This mailbox sends plain text only: the HTML was turned into text.'
+                : 'This mailbox sends plain text only: the HTML version was left out.';
+            $c['body'] = $c['body'] !== '' ? $c['body'] : Signature::plainText($c['html']);
+            $c['html'] = null;
+            if ($c['body'] === '') {
+                throw new UserError('This mailbox sends plain text only, and the HTML contains no text. Give the message as body.');
+            }
+        }
         if ($c['body'] === '') {
             $c['body'] = Mime::htmlToText((string) $c['html']); // before a signature or quote is added to it
         }
@@ -129,6 +139,10 @@ final class Outbox
         if ($rcpt === []) {
             throw new UserError('Draft has no recipients');
         }
+        if ($acc['plain_text'] && \ZBateson\MailMimeParser\Message::from($raw, false)->getHtmlPartCount() > 0) {
+            throw new UserError('This mailbox sends plain text only, and this draft has an HTML version. '
+                . 'Write it again as text with save_draft (replace_uid ' . $uid . '), or the user sends it from their mail program.');
+        }
         $stored = [];
         $hasId = false;
         $skip = ['date', 'x-uniform-type-identifier', 'x-apple-mail-remote-attachments', 'x-apple-base-url',
@@ -216,7 +230,7 @@ final class Outbox
         if ($forward || !empty($args['quote_original'])) {
             $b = $im->body($m);
             if ($b['skipped'] > 0) {
-                $c['note'] = MailService::skippedNote($b['skipped']);
+                $c['note'] = trim(($c['note'] ?? '') . ' ' . MailService::skippedNote($b['skipped']));
             }
             $text = Visible::body($b['text'], $b['html'])['text']; // forward/quote what the reader saw, not hidden parts
             $head = I18n::t($lang, 'quote.header') . "\n" . I18n::t($lang, 'quote.from') . ': ' . Imap::fmt($m->from())

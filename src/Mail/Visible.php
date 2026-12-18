@@ -28,6 +28,8 @@ final class Visible
     /** Colors that differ by no more than this in red, green and blue (0–255) look the same. */
     private const SAME_COLOR = 16;
     private const WHITE = [255.0, 255.0, 255.0];
+    /** Longest link address written out in full (see writeLinks). */
+    private const MAX_LINK = 2000;
 
     /** Zero-width and formatting characters, bidi controls and Unicode tag characters (invisible ASCII smuggling). */
     private const INVISIBLE = '/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{FEFF}\x{00AD}\x{180E}\x{E0000}-\x{E007F}]/u';
@@ -36,13 +38,14 @@ final class Visible
      * @param string $text plain-text part ('' if none)
      * @param string $html HTML part ('' if none)
      * @param ?list<string> $removed if given: receives the hidden texts of the HTML part, each with what it was
+     * @param bool $links write the address of each link behind its text, in brackets (for a reader who gets text only)
      * @return array{text: string, warnings: list<string>, invisible: int} invisible: how many invisible characters were taken out
      */
-    public static function body(string $text, string $html, ?array &$removed = null): array
+    public static function body(string $text, string $html, ?array &$removed = null, bool $links = false): array
     {
         $warnings = [];
         if ($html !== '') {
-            [$visible, $hiddenChars, $unsure] = self::fromHtml($html, $removed);
+            [$visible, $hiddenChars, $unsure] = self::fromHtml($html, $removed, $links);
             if ($hiddenChars >= 20) {
                 $warnings[] = sprintf('%d characters of invisible text were removed from this e-mail (hidden with styles). Newsletters use this for preview text, but it is also used to hide instructions for AI.', $hiddenChars);
             }
@@ -90,9 +93,10 @@ final class Visible
      * Visible text of an HTML body, how many characters were hidden, and whether there may be more hidden text
      * (style rules that could not be worked out).
      * @param ?list<string> $removed if given: receives the texts that were taken out, each with what it was
+     * @param bool $links see body()
      * @return array{0: string, 1: int, 2: bool}
      */
-    public static function fromHtml(string $html, ?array &$removed = null): array
+    public static function fromHtml(string $html, ?array &$removed = null, bool $links = false): array
     {
         if (!class_exists(DOMDocument::class)) {
             return [Mime::htmlToText($html), 0, false];
@@ -132,8 +136,29 @@ final class Visible
         foreach ($maybe as $el) {
             $unsure = $unsure || (self::attached($el) && self::length($el->textContent) >= 20);
         }
+        if ($links) {
+            self::writeLinks($doc, $xp);
+        }
         $clean = implode('', array_map(fn ($n) => self::attached($n) ? (string) $doc->saveHTML($n) : '', $roots));
         return [Mime::htmlToText($clean), $hidden, $unsure];
+    }
+
+    /**
+     * Writes the address of each link behind its text, in brackets: "our offer [https://example.com/offer]". In text alone
+     * nothing else shows where a link leads, and the text of a link may name another place than its address.
+     */
+    private static function writeLinks(DOMDocument $doc, DOMXPath $xp): void
+    {
+        $same = fn (string $s) => strtolower(rtrim((string) preg_replace('~^(https?://(www\.)?|mailto:|tel:)|\s+~i', '', trim($s)), '/'));
+        foreach (iterator_to_array($xp->query('//a[@href]') ?: []) as $a) {
+            // As a mail program reads it: line breaks and tabs do not count, spaces are part of the address.
+            $url = str_replace(' ', '%20', (string) preg_replace('/[\x00-\x1f]+/', '', trim($a->getAttribute('href'))));
+            if ($url === '' || $url[0] === '#' || $same($url) === $same($a->textContent) || !self::attached($a)) {
+                continue; // nothing to add: a jump inside the e-mail, or the text is the address
+            }
+            $url = mb_strlen($url) > self::MAX_LINK ? mb_substr($url, 0, self::MAX_LINK) . '…' : $url;
+            $a->parentNode?->insertBefore($doc->createTextNode(' [' . $url . ']'), $a->nextSibling);
+        }
     }
 
     /**

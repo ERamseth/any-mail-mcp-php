@@ -26,7 +26,11 @@ final class Invites
         }
         $im = $this->mail->imap($acc);
         $m = $im->fetch($folder, $uid);
-        $inv = self::find($im, $folder, $m, $im->body($m));
+        $body = $im->body($m);
+        if ($this->mail->attachmentsClosed($acc, $folder, $m->head()) !== null) {
+            $body['attachments'] = []; // only an invitation in the e-mail itself, see MailService::attachmentsClosed()
+        }
+        $inv = self::find($im, $folder, $m, $body);
         if ($inv === null) {
             throw new UserError('No calendar invitation found in this message');
         }

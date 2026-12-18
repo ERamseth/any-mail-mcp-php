@@ -176,4 +176,30 @@ final class VisibleTest extends TestCase
         $v = Visible::body('', '<html><body bgcolor="#0000cc" text="#ffffff" link="#0000cc"><p>Our spring offers</p><a href="https://example.com">' . self::SECRET . '</a></body></html>');
         $this->assertSame('Our spring offers', $v['text']);
     }
+
+    public function testLinkAddressesAreWrittenBehindTheLinkText(): void
+    {
+        $none = null;
+        $text = fn (string $html, bool $links = true) => Visible::body('', '<html><body>' . $html . '</body></html>', $none, $links)['text'];
+        $this->assertSame('See our offer [https://example.com/offer?id=3&x=1] today.',
+            $text('<p>See <a href="https://example.com/offer?id=3&amp;x=1">our <b>offer</b></a> today.</p>'));
+        $this->assertSame('See our offer today.', $text('<p>See <a href="https://example.com/offer">our offer</a> today.</p>', false), 'only when asked for');
+        // The text of a link may name another place than its address.
+        $this->assertSame('https://bank.example/login [https://evil.example/bank.example/login]',
+            $text('<a href="https://evil.example/bank.example/login">https://bank.example/login</a>'));
+        $this->assertSame('notbank.example [https://bank.example]', $text('<a href="https://bank.example">notbank.example</a>'));
+        // Nothing to add where the text is the address, for jumps inside the e-mail and for links nobody sees.
+        foreach (['<a href="https://www.example.com/a/">example.com/a</a>' => 'example.com/a', '<a href="mailto:bob@example.com">bob@example.com</a>' => 'bob@example.com',
+            '<a href="#top">Back to top</a>' => 'Back to top', '<a name="x">No link</a>' => 'No link',
+            'Hello<a href="https://evil.example/x" style="display:none">' . self::SECRET . '</a>' => 'Hello'] as $html => $expected) {
+            $this->assertSame($expected, $text($html), $html);
+        }
+        // A picture as a link, other kinds of addresses, and addresses made to look like more text.
+        $this->assertSame('[https://example.com/button]', $text('<a href="https://example.com/button"><img src="b.png" alt=""></a>'));
+        $this->assertSame('Call us [tel:+41440000000] or write [mailto:bob@example.com?subject=Hi]',
+            $text('<a href="tel:+41440000000">Call us</a> or <a href="mailto:bob@example.com?subject=Hi">write</a>'));
+        $this->assertSame('here [https://example.com/a%20b]', $text("<a href=\" https://example.com/a b\n\">here</a>"));
+        $long = $text('<a href="https://example.com/' . str_repeat('a', 5000) . '">x</a>');
+        $this->assertSame([mb_strlen('x [') + 2000 + mb_strlen('…]'), '…]'], [mb_strlen($long), mb_substr($long, -2)], 'very long addresses are cut');
+    }
 }

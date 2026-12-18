@@ -208,6 +208,46 @@ final class TeamFlowTest extends TestCase
         $this->assertStringNotContainsString('Plain-text version', $html);
     }
 
+    public function testPlainTextOnlyIsSetPerMailbox(): void
+    {
+        $this->http('POST', '/admin/login', ['login' => 'admin', 'password' => 'correct horse battery']);
+        $token = $this->connect('admin', 'correct horse battery');
+        $page = '/admin/account?email=bob%40example.test';
+        [, , $html] = $this->http('GET', $page);
+        $this->assertSame(1, preg_match('~<input type="checkbox" name="plain_text" value="1">~', $html), 'off by default');
+        $server = fn (int $port) => ['host' => TestEnv::HOST, 'port' => $port, 'encryption' => 'ssl', 'username' => 'bob@example.test', 'skip_cert' => '1'];
+        preg_match_all('~name="access\[([a-z0-9]+)\]" value="1" checked~', $html, $m);
+        $form = ['csrf' => self::csrf($html), 'action' => 'save', 'name' => 'Bob Test', 'language' => 'en', 'imap' => $server(3993),
+            'access' => array_fill_keys($m[1], '1'),
+            'smtp' => $server(3465) + ['same_password' => '1'], 'permissions' => ['send' => '1'], 'safety' => ['approval' => 'new', 'max_per_hour' => '10', 'max_bulk' => '50']];
+        $flag = fn () => array_column(json_decode($this->tool($token, 'list_accounts', []), true)['accounts'], 'sends_plain_text_only', 'account');
+
+        $this->assertSame(302, $this->http('POST', $page, $form + ['plain_text' => '1'])[0]);
+        $this->assertStringContainsString('name="plain_text" value="1" checked', $this->http('GET', $page)[2]);
+        $this->assertSame(['alice@example.test' => false, 'bob@example.test' => true], $flag());
+        $this->assertStringContainsString('sends plain text only', $this->http('GET', '/admin/signature?email=bob%40example.test')[2]);
+
+        $this->assertSame(302, $this->http('POST', $page, $form)[0]);
+        $this->assertSame(['alice@example.test' => false, 'bob@example.test' => false], $flag());
+
+        // Reading as text only, with the mail server's name found in the newest e-mails and confirmed by saving.
+        TestEnv::resetMailbox('bob');
+        foreach (['mx.example.test', 'mx.example.test', 'mx.evil.test'] as $i => $name) {
+            TestEnv::append('bob', 'INBOX', "Authentication-Results: $name; dmarc=pass header.from=corp.test\r\nFrom: boss@corp.test\r\nSubject: Note $i\r\n\r\nx");
+        }
+        TestEnv::append('bob', 'INBOX', "From: boss@corp.test\r\nSubject: No note\r\n\r\nx");
+        [$st, , $html] = $this->http('POST', $page, ['action' => 'find_server', 'plain_text_reading' => '1'] + $form);
+        $this->assertSame(200, $st);
+        $this->assertStringContainsString('&quot;mx.example.test&quot; stands in the sender check of 2 of the newest 4 e-mails', $html);
+        $this->assertStringContainsString('name="safety[auth_server]" value="mx.example.test"', $html);
+        $this->assertStringContainsString('name="plain_text_reading" value="1" checked', $html, 'what was ticked is kept');
+        $this->assertSame(302, $this->http('POST', $page, ['plain_text_reading' => '1', 'safety' => ['auth_server' => 'MX.example.test'] + $form['safety']] + $form)[0]);
+        $html = $this->http('GET', $page)[2];
+        $this->assertStringContainsString('name="safety[auth_server]" value="mx.example.test"', $html);
+        $this->assertSame(['alice@example.test' => false, 'bob@example.test' => true],
+            array_column(json_decode($this->tool($token, 'list_accounts', []), true)['accounts'], 'reads_plain_text_only', 'account'));
+    }
+
     /** OAuth dance as Claude would do it; returns an access token. */
     private function connect(string $login, string $password): string
     {

@@ -1,0 +1,93 @@
+<?php
+declare(strict_types=1);
+
+namespace AnyMailMcp\Tests\Unit;
+
+use AnyMailMcp\Account;
+use AnyMailMcp\Mail\SenderCheck;
+use PHPUnit\Framework\TestCase;
+
+/** Whether the mailbox's own mail server confirmed the sender of an e-mail. */
+final class SenderCheckTest extends TestCase
+{
+    private const FROM = "From: Boss <boss@corp.test>\r\nTo: alice@example.test\r\nSubject: Scan\r\n";
+
+    private static function problem(string $stamps, string $server = 'mx.example.test', string $rest = self::FROM): ?string
+    {
+        $head = $stamps . $rest;
+        return SenderCheck::problem($head, (string) SenderCheck::from($head), $server);
+    }
+
+    public function testTheMailServersNoteConfirmsTheSender(): void
+    {
+        foreach ([
+            'DMARC' => "Authentication-Results: mx.example.test;\r\n\tdkim=pass header.i=@mailer.test header.s=s1 header.b=abc;\r\n"
+                . "\tspf=pass (example.test: domain of bounce@mailer.test designates 192.0.2.1 as permitted sender) smtp.mailfrom=bounce@mailer.test;\r\n"
+                . "\tdmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=corp.test\r\n",
+            'DKIM of the domain' => "Authentication-Results: mx.example.test; dkim=pass (2048-bit key) header.d=corp.test header.i=@corp.test; spf=softfail smtp.mailfrom=x@other.test\r\n",
+            'DKIM by address' => "Authentication-Results: mx.example.test; dkim=fail header.d=other.test; dkim=pass header.i=boss@corp.test\r\n",
+            'SPF of the domain' => "Authentication-Results: mx.example.test 1; spf=pass smtp.mailfrom=bounce@corp.test; dkim=none\r\n",
+            'signed in' => "Authentication-Results: mx.example.test; auth=pass smtp.auth=boss@corp.test\r\n",
+            'upper case and comments' => "AUTHENTICATION-RESULTS: MX.Example.Test (a (nested) comment); DMARC=PASS (ok; fine) Header.From=Corp.Test\r\n",
+            'one note per check' => "Authentication-Results: mx.example.test; dmarc=none header.from=corp.test\r\nAuthentication-Results: mx.example.test; spf=none\r\n"
+                . "Authentication-Results: mx.example.test;\r\n dkim=pass header.d=corp.test\r\n",
+            'sealed copy of the note' => "Authentication-Results: spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=corp.test; dkim=pass header.d=corp.test\r\n"
+                . "ARC-Authentication-Results: i=1; mx.example.test 1; spf=pass smtp.mailfrom=corp.test; dmarc=pass action=none header.from=corp.test\r\n",
+        ] as $name => $stamps) {
+            $this->assertNull(self::problem($stamps), $name);
+        }
+        $this->assertNull(self::problem("Authentication-Results: atlas12.mail.example.test; dmarc=pass header.from=corp.test\r\n", '.example.test'), 'any server of the domain');
+        $sub = "From: boss@news.corp.test\r\n";
+        $this->assertNull(self::problem("Authentication-Results: mx.example.test; dkim=pass header.d=corp.test\r\n", 'mx.example.test', $sub), 'signed by the domain above');
+    }
+
+    public function testNothingElseDoes(): void
+    {
+        $pass = '; dmarc=pass header.from=corp.test; dkim=pass header.d=corp.test; spf=pass smtp.mailfrom=corp.test';
+        foreach ([
+            'no note' => ['', 'no sender check'],
+            'a note under another name' => ["Authentication-Results: mx.evil.test$pass\r\n", 'no sender check'],
+            'a name that only ends alike' => ["Authentication-Results: evilmx.example.test$pass\r\n", 'no sender check'],
+            'a note without a name' => ["Authentication-Results: dmarc=pass header.from=corp.test; dkim=pass header.d=corp.test\r\n", 'no sender check'],
+            'failed' => ["Authentication-Results: mx.example.test; dkim=pass header.d=corp.test; dmarc=fail header.from=corp.test\r\n", 'does not come from corp.test'],
+            'signed by someone else' => ["Authentication-Results: mx.example.test; dkim=pass header.d=mailer.test; spf=pass smtp.mailfrom=bounce@mailer.test\r\n", 'did not confirm'],
+            'signed by a domain below' => ["Authentication-Results: mx.example.test; dkim=pass header.d=evil.corp.test\r\n", 'did not confirm'],
+            'signed by a domain that ends alike' => ["Authentication-Results: mx.example.test; dkim=pass header.d=evilcorp.test; spf=pass smtp.mailfrom=x@notcorp.test\r\n", 'did not confirm'],
+            'signed by the ending only' => ["Authentication-Results: mx.example.test; dkim=pass header.d=test\r\n", 'did not confirm'],
+            'checked for another sender' => ["Authentication-Results: mx.example.test; dmarc=pass header.from=evil.test\r\n", 'did not confirm'],
+            'not passed' => ["Authentication-Results: mx.example.test; dkim=neutral header.d=corp.test; spf=softfail smtp.mailfrom=corp.test; dmarc=none\r\n", 'did not confirm'],
+            'signed in as someone else' => ["Authentication-Results: mx.example.test; auth=pass smtp.auth=mallory@corp.test\r\n", 'did not confirm'],
+            // The sender's own note comes below the mail server's: for each check the topmost counts.
+            'a forged note below the real one' => ["Authentication-Results: mx.example.test; dmarc=fail header.from=corp.test; dkim=none; spf=fail smtp.mailfrom=corp.test\r\n"
+                . "Received: from evil.test by mx.example.test\r\nAuthentication-Results: mx.example.test$pass\r\n", 'does not come from'],
+            'a forged note for a check below the real one' => ["Authentication-Results: mx.example.test; dkim=none; spf=fail smtp.mailfrom=corp.test\r\n"
+                . "Authentication-Results: mx.example.test; dkim=pass header.d=corp.test; spf=pass smtp.mailfrom=corp.test\r\n", 'did not confirm'],
+            'text that looks like a note' => ["X-Note: Authentication-Results: mx.example.test$pass\r\nSubject: Authentication-Results: mx.example.test$pass\r\n", 'no sender check'],
+        ] as $name => [$stamps, $why]) {
+            $this->assertStringContainsString($why, (string) self::problem($stamps), $name);
+        }
+        $this->assertStringContainsString('no mail server name', (string) self::problem("Authentication-Results: mx.example.test$pass\r\n", ''));
+    }
+
+    public function testTheSenderIsTheOneAddressInTheFromLine(): void
+    {
+        $this->assertSame('boss@corp.test', SenderCheck::from(self::FROM));
+        $this->assertSame('mallory@evil.test', SenderCheck::from("From: \"boss@corp.test\" <mallory@evil.test>\r\n"));
+        $this->assertSame('boss@corp.test', SenderCheck::from("Subject: x\r\nFROM : =?utf-8?Q?B=C3=B6ss?=\r\n <Boss@Corp.Test>\r\n"));
+        foreach (["Subject: none\r\n", "From: boss@corp.test, mallory@evil.test\r\n", "From: boss@corp.test\r\nFrom: mallory@evil.test\r\n", "From: nobody\r\n"] as $head) {
+            $this->assertNull(SenderCheck::from($head), $head);
+        }
+    }
+
+    public function testTrustedAddressesAndDomains(): void
+    {
+        $acc = Account::normalize(['email' => 'alice@example.test', 'safety' => ['trusted' => ['boss@corp.test', '@partner.test'], 'auth_server' => ' MX.Example.Test ']]);
+        $this->assertSame('mx.example.test', $acc['safety']['auth_server']);
+        $this->assertSame('', Account::normalize(['email' => 'a@b.test', 'safety' => ['auth_server' => 'mx example; dmarc=pass']])['safety']['auth_server']);
+        foreach (['boss@corp.test' => true, 'Boss@Corp.test' => true, 'other@corp.test' => false, 'anyone@partner.test' => true, 'bob@example.test' => true,
+            'x@sub.partner.test' => false, '"x@partner.test"@evil.test' => false, 'x%evil.test@partner.test' => false] as $address => $trusted) {
+            $this->assertSame($trusted, Account::trusts($acc, $address), $address);
+        }
+        $this->assertFalse(Account::trusts(Account::normalize(['email' => 'alice@gmail.com']), 'bob@gmail.com'), 'a public provider is no company');
+    }
+}

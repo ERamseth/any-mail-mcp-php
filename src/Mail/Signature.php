@@ -36,6 +36,9 @@ final class Signature
             return $compose;
         }
         $text ??= self::plainText((string) $html);
+        if ($account['plain_text'] ?? false) {
+            $html = null; // the mailbox sends text only: the signature's text version is all that is used
+        }
         $body = rtrim((string) ($compose['body'] ?? ''));
         $compose['body'] = $body . "\n\n-- \n" . $text;
         $compose['html'] ??= null;
