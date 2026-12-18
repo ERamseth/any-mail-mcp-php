@@ -26,6 +26,8 @@ IMAP is for reading, SMTP for sending.</p>
 <?php endif ?>
 <form method="post" action="<?= $e($action) ?>">
   <?= $ui->csrf() ?>
+  <?php // The Enter key presses the first button of a form: that has to be saving, not a button further up the page. ?>
+  <button name="action" value="save" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden">Test and save</button>
   <div class="grid">
     <div><label for="name">Name shown to recipients</label><input id="name" name="name" value="<?= $e($acc['name']) ?>"></div>
     <div><label for="lang">Language</label><select id="lang" name="language">
@@ -83,6 +85,18 @@ IMAP is for reading, SMTP for sending.</p>
       <div><label for="mb">Max. messages moved or deleted per hour</label><input id="mb" type="number" min="1" max="1000" name="safety[max_bulk]" value="<?= (int) $sf['max_bulk'] ?>">
         <p class="hint">More – and any permanent deletion – wait for approval.</p></div>
     </div>
+    <label class="check"><input type="checkbox" name="plain_text" value="1"<?= $acc['plain_text'] ? ' checked' : '' ?>> <span>Extra plain text protection<span class="hint" style="display:block"><b>Reading:</b> Claude
+      gets e-mails and attachments as text: no raw HTML and no raw files. Where a link leads is written behind its text in brackets. Attachments – PDF, Word, Excel,
+      HTML and text files, and pictures, attached or inside the text – are only opened when the sender is one of the trusted addresses and domains above
+      (or a colleague on your own domain) and your mail server confirmed that the e-mail really comes from there.<br>
+      <b>Writing:</b> e-mails and drafts that Claude writes from this mailbox have no HTML version: no formatting, no pictures, no hidden parts, and the signature as text.
+      A draft with an HTML version that was written elsewhere is not sent by Claude.</span></span></label>
+    <label for="auth">Your mail server's name in its sender check <span class="muted">(for attachments from trusted senders)</span></label>
+    <div class="row" style="margin-top:0"><input id="auth" name="safety[auth_server]" value="<?= $e($sf['auth_server']) ?>" placeholder="e.g. mx.google.com" style="flex:1;min-width:220px;margin:0">
+      <?php if (!$isNew): ?><button class="secondary" name="action" value="find_server" formnovalidate>Find it</button><?php endif ?></div>
+    <p class="hint">Anyone can write any sender address into an e-mail. Mail servers check each incoming e-mail (SPF, DKIM, DMARC) and note the result on it under
+      their own name. Only notes under the name given here count; a name that starts with a dot covers every server of that domain (<code>.yahoo.com</code>).
+      Empty: no attachments are opened.</p>
   </fieldset>
 
   <fieldset>

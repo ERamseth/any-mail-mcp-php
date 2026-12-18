@@ -10,6 +10,7 @@ use AnyMailMcp\MailboxStatus;
 use AnyMailMcp\Crypto;
 use AnyMailMcp\I18n;
 use AnyMailMcp\Mail\Imap;
+use AnyMailMcp\Mail\SenderCheck;
 use AnyMailMcp\Mail\Smtp;
 use AnyMailMcp\Setup\Autodetect;
 use AnyMailMcp\Setup\ProviderHints;
@@ -52,6 +53,7 @@ final class Accounts
         match ($action) {
             'save' => $this->save($stored),
             'test' => $this->test($stored),
+            'find_server' => $this->findServer($stored),
             'remove' => $this->remove($email),
             default => $this->edit($stored),
         };
@@ -145,6 +147,26 @@ final class Accounts
         $this->showForm($stored, false, $notice);
     }
 
+    /** Suggests the mail server's name for the sender check (see SenderCheck) from the newest e-mails; a person confirms it by saving. */
+    private function findServer(array $stored): never
+    {
+        $acc = $this->fromPost($this->draftFor($stored) ?? $stored);
+        try {
+            $found = SenderCheck::detect(new Imap(Account::withSecrets($stored, $this->crypto)));
+            if ($found !== null) {
+                $acc['safety']['auth_server'] = $found['server'];
+                $notice = ['ok', '"' . $found['server'] . '" stands in the sender check of ' . $found['count'] . ' of the newest ' . $found['of']
+                    . ' e-mails. If that is your mail provider, click "Test and save" to use it.'];
+            } else {
+                $notice = ['warn', 'The newest e-mails carry no sender check from a mail server. Without one, attachments stay closed for everyone.'];
+            }
+        } catch (Throwable $e) {
+            $notice = ['err', 'Could not read the inbox: ' . $e->getMessage()];
+        }
+        $this->ui->session->set(self::DRAFT, $acc);
+        $this->showForm($acc, false, [$notice]);
+    }
+
     private function remove(string $email): never
     {
         $this->ui->users->removeMailbox($email);
@@ -191,12 +213,14 @@ final class Accounts
         }
         $perm = is_array($_POST['permissions'] ?? null) ? $_POST['permissions'] : [];
         $acc['permissions'] = array_combine(Account::PERMISSIONS, array_map(fn ($x) => isset($perm[$x]), Account::PERMISSIONS));
+        $acc['plain_text'] = $this->ui->post('plain_text') !== '';
         $safety = is_array($_POST['safety'] ?? null) ? $_POST['safety'] : [];
         $acc['safety'] = [
             'approval' => is_string($safety['approval'] ?? null) ? $safety['approval'] : 'new',
             'trusted' => preg_split('/[\s,;]+/', is_string($safety['trusted'] ?? null) ? $safety['trusted'] : '', -1, PREG_SPLIT_NO_EMPTY) ?: [],
             'max_per_hour' => (int) ($safety['max_per_hour'] ?? 10),
             'max_bulk' => (int) ($safety['max_bulk'] ?? 50),
+            'auth_server' => is_string($safety['auth_server'] ?? null) ? $safety['auth_server'] : '',
         ];
         return Account::normalize($acc);
     }
@@ -248,7 +272,7 @@ final class Accounts
     private function persist(array $acc): void
     {
         $this->ui->cfg->updateAccount($acc['email'], function (array $raw) use ($acc): array {
-            foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'safety'] as $k) {
+            foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'plain_text', 'safety'] as $k) {
                 $raw[$k] = $acc[$k];
             }
             return $raw;
@@ -266,7 +290,8 @@ final class Accounts
             'acc' => $acc, 'isNew' => $isNew, 'notice' => $notice, 'languages' => I18n::LANGUAGES,
             'hints' => $hints, 'failed' => $failed,
             'people' => array_map(fn ($u) => $u['name'] . ' (' . $u['login'] . ')', $this->ui->users->all()),
-            'access' => isset($_POST['access']) || ($this->ui->isPost() && $this->ui->post('action') === 'save') ? $this->postedAccess()
+            // With every box unticked nothing is posted: the form was still sent, by one of the buttons that keep what was entered.
+            'access' => isset($_POST['access']) || ($this->ui->isPost() && in_array($this->ui->post('action'), ['save', 'find_server'], true)) ? $this->postedAccess()
                 : ($isNew ? [$this->ui->userId()] : $this->ui->users->usersOf($acc['email'])),
             'activity' => $isNew ? [] : (new ActivityLog($this->ui->cfg->dataDir))->recent($acc['email'], false, 8),
             'action' => $this->ui->url('/admin/account' . ($isNew ? '' : '?email=' . rawurlencode($acc['email']))),

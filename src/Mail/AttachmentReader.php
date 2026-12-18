@@ -24,20 +24,21 @@ final class AttachmentReader
             || in_array($mime, self::IMAGE_MIMES, true);
     }
 
-    public static function text(string $data, string $name): array
+    /** @param bool $links write link addresses behind the link texts of HTML files and e-mails, see Visible::body() */
+    public static function text(string $data, string $name, bool $links = false): array
     {
         $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
         if ($ext === 'pdf') {
             return self::pdf($data);
         }
         if ($ext === 'eml') {
-            return self::eml($data);
+            return self::eml($data, $links);
         }
         if (in_array($ext, ['txt', 'csv', 'tsv', 'json', 'log', 'md', 'xml', 'ics', 'vcf', 'html', 'htm'], true)) {
             $data = Mime::toUtf8($data);
             if ($ext === 'html' || $ext === 'htm') {
                 // Only what a reader of the page sees: text hidden with styles is how instructions get smuggled in.
-                return self::okVisible('', Visible::body('', $data));
+                return self::okVisible('', Visible::body('', $data, links: $links));
             }
             return self::ok($data);
         }
@@ -48,7 +49,7 @@ final class AttachmentReader
     }
 
     /** An attached e-mail: its main headers and the text its reader sees (as read_message gives it). */
-    private static function eml(string $data): array
+    private static function eml(string $data, bool $links): array
     {
         try {
             $m = \ZBateson\MailMimeParser\Message::from($data, false);
@@ -59,7 +60,8 @@ final class AttachmentReader
                     $head .= $h . ': ' . Mime::decodeHeader($value) . "\n";
                 }
             }
-            $v = Visible::body(...array_values(BodyText::ofMessage($m)));
+            $body = BodyText::ofMessage($m);
+            $v = Visible::body($body['text'], $body['html'], links: $links);
         } catch (Throwable) {
             return ['text_status' => 'eml_parse_failed'];
         }

@@ -26,7 +26,7 @@ final class Invites
         }
         $im = $this->mail->imap($acc);
         $m = $im->fetch($folder, $uid);
-        $inv = self::find($im, $folder, $m, $im->body($m));
+        $inv = self::find($this->mail, $acc, $folder, $m, $im->body($m));
         if ($inv === null) {
             throw new UserError('No calendar invitation found in this message');
         }
@@ -54,17 +54,23 @@ final class Invites
         return $out + $this->outbox->saveDraft($acc, $c) + ['note' => 'Saved as a draft. Call again with send true (after the user approved) to send it.'];
     }
 
-    /** Parsed invitation from the message body or an .ics attachment, or null. */
-    public static function find(Imap $im, string $folder, MessageInterface $m, array $body): ?array
+    /**
+     * Parsed invitation from the message body or an .ics attachment, or null. An attached file is only read where
+     * the AI may open it (see MailService::attachmentsClosed()).
+     */
+    public static function find(MailService $mail, array $acc, string $folder, MessageInterface $m, array $body): ?array
     {
         if ($body['calendar'] !== '' && ($i = Invite::parse($body['calendar']))) {
             return $i;
         }
+        if ($body['attachments'] === [] || $mail->attachmentsClosed($acc, $folder, $m) !== null) {
+            return null;
+        }
         foreach ($body['attachments'] as $att) {
             if ((preg_match('/\.ics$/i', $att['name']) || str_starts_with($att['mime_type'], 'text/calendar'))
                 && $att['size_bytes'] <= 2_000_000) { // a large calendar export is no invitation; reading must not fail on it
-                $p = $im->partOf($folder, $m, $att['section'], 2_000_000);
-                if ($i = Invite::parse($p['data'])) {
+                $p = $mail->imap($acc)->partOf($folder, $m, $att['section'], 2_000_000);
+                if (!$mail->passedOn($p['data']) && ($i = Invite::parse($p['data']))) {
                     return $i;
                 }
             }

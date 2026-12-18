@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace AnyMailMcp\Mail;
 
+use AnyMailMcp\Account;
 use AnyMailMcp\Approvals;
 use AnyMailMcp\Config;
 use AnyMailMcp\FileStore;
@@ -55,7 +56,7 @@ final class SendGuard
         if ($s['approval'] !== 'never') {
             $found = []; // address => now, for those found in the Sent folder
             foreach ($recipients as $r) {
-                if (isset($known[$r]) || $this->isTrusted($acc, $r)) {
+                if (isset($known[$r]) || Account::trusts($acc, $r)) {
                     continue;
                 }
                 if ($this->sentBefore($acc, $r)) {
@@ -215,28 +216,6 @@ final class SendGuard
                 $d['known'][$account] = array_slice($d['known'][$account], 0, 20000, true);
             }
         });
-    }
-
-    /**
-     * Same domain as the mailbox, or on its trusted list. $address is lowercase.
-     * A domain only counts for a plain address: routing in the part before the @ ("x%evil.com@",
-     * "evil.com!x@", "\"x@evil.com\"@") can make the mail server pass the e-mail on to another domain.
-     */
-    private function isTrusted(array $acc, string $address): bool
-    {
-        if (substr_count($address, '@') !== 1 || strpbrk($address, '%!"\\') !== false) {
-            return false;
-        }
-        $domain = Mime::domain($address);
-        if ($domain !== '' && $domain === Mime::domain($acc['email']) && !PublicProviders::has($domain)) {
-            return true; // colleagues on the same (company) domain
-        }
-        foreach ($acc['safety']['trusted'] as $t) {
-            if ($t === $address || ltrim($t, '@') === $domain) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

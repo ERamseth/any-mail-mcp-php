@@ -465,4 +465,248 @@ final class SafetyTest extends TestCase
         $this->assertSame(['https://evil.test/p.png?d=SECRET-IN-ADDRESS'], $s['links']);
         $this->assertSame('', $s['plain'], 'the plain-text version says the same');
     }
+
+    public function testPlainTextOnlyMailboxWritesNoHtml(): void
+    {
+        $acc = $this->cfg->get('accounts');
+        $acc[self::A]['plain_text'] = true;
+        $acc[self::A]['safety'] = ['approval' => 'never'];
+        $acc[self::A]['signature'] = ['html' => '<p><b>Alice Test</b><br><a href="https://example.com/alice"><i>Website</i></a></p>'];
+        $this->cfg->set('accounts', $acc);
+        $this->cfg->save();
+        $ai = $this->ai();
+        $this->assertSame([self::A => true, 'bob@example.test' => false],
+            array_column($ai->call('list_accounts', [])['accounts'], 'plain_text_only', 'account'));
+        $im = $ai->mail()->imap($ai->mail()->account(self::A));
+        $stored = function (string $folder, string $subject) use ($im): array {
+            $raw = (string) $im->raw($folder, TestEnv::waitFor($im, $folder, $subject)[0]);
+            $m = \ZBateson\MailMimeParser\Message::from($raw, false);
+            $this->assertSame(0, $m->getHtmlPartCount(), $subject);
+            $this->assertStringNotContainsStringIgnoringCase('text/html', $raw, $subject);
+            return [(string) $m->getTextContent(), $raw];
+        };
+
+        // HTML alone becomes text, with the addresses of links written out; the signature comes as text.
+        $r = $ai->call('send_message', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Plain one',
+            'html' => '<h1>Offer</h1><p>See <a href="https://example.com/offer">our offer</a>.</p><!-- note -->']);
+        $this->assertTrue($r['sent']);
+        $this->assertStringContainsString('plain text only', $r['content_note']);
+        [$text, $raw] = $stored('Sent', 'Plain one');
+        $this->assertStringContainsString('See our offer (https://example.com/offer).', $text);
+        $this->assertStringContainsString("-- \nAlice Test\nWebsite (https://example.com/alice)", str_replace("\r", '', $text));
+        $this->assertStringNotContainsString('<', $text);
+        $this->assertStringStartsWith('text/plain', (string) \ZBateson\MailMimeParser\Message::from($raw, false)->getHeaderValue('Content-Type'));
+
+        // With both, the text is used as it is.
+        $r = $ai->call('send_message', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Plain two', 'body' => 'Just text.',
+            'html' => '<p>Something <b>else</b></p>', 'signature' => false]);
+        $this->assertStringContainsString('left out', $r['content_note']);
+        $this->assertSame('Just text.', trim($stored('Sent', 'Plain two')[0]));
+
+        // Drafts, and replies that quote an HTML e-mail.
+        $ai->call('save_draft', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Plain draft', 'html' => '<p>Draft <b>text</b></p>']);
+        $this->assertStringContainsString('Draft text', $stored('Drafts', 'Plain draft')[0]);
+        $uid = TestEnv::append('alice', 'INBOX', "From: Bob <bob@example.test>\r\nTo: " . self::A . "\r\nSubject: Question\r\nMessage-ID: <q1@example.test>\r\n"
+            . "MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Can you <b>confirm</b> <a href=\"https://example.com/order/7\">the order</a>?</p>");
+        $ai->call('reply_message', ['account' => self::A, 'uid' => $uid, 'html' => '<p>Yes, <i>confirmed</i>.</p>', 'quote_original' => true, 'send' => true]);
+        $text = $stored('Sent', 'Question')[0];
+        $this->assertStringContainsString('Yes, confirmed.', $text);
+        $this->assertStringContainsString('Can you confirm the order [https://example.com/order/7]?', $text, 'with no HTML left, the quoted text says where links lead');
+
+        // A draft from elsewhere with an HTML version is not sent; one in plain text is.
+        $rich = TestEnv::append('alice', 'Drafts', "From: " . self::A . "\r\nTo: bob@example.test\r\nSubject: Rich\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: text/html; charset=utf-8\r\n\r\n<p>Hi <b>Bob</b></p>", ['\\Draft']);
+        try {
+            $ai->call('send_draft', ['account' => self::A, 'uid' => $rich]);
+            $this->fail('a draft with HTML must not be sent');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('plain text only', $e->getMessage());
+        }
+        $plain = TestEnv::append('alice', 'Drafts', "From: " . self::A . "\r\nTo: bob@example.test\r\nSubject: Simple\r\n\r\nHi Bob", ['\\Draft']);
+        $this->assertTrue($ai->call('send_draft', ['account' => self::A, 'uid' => $plain])['sent']);
+
+        // Without the setting, the same call sends both versions.
+        $acc[self::A]['plain_text'] = false;
+        $this->cfg->set('accounts', $acc);
+        $this->cfg->save();
+        $r = $this->ai()->call('send_message', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Rich one', 'html' => '<p>Hello <b>Bob</b></p>']);
+        $this->assertArrayNotHasKey('content_note', $r);
+        $raw = (string) $im->raw('Sent', TestEnv::waitFor($im, 'Sent', 'Rich one')[0]);
+        $this->assertSame(1, \ZBateson\MailMimeParser\Message::from($raw, false)->getHtmlPartCount());
+    }
+
+    public function testReadingAsPlainTextOnly(): void
+    {
+        $settings = function (bool $on): void {
+            $acc = $this->cfg->get('accounts');
+            $acc[self::A]['plain_text'] = $on;
+            $acc[self::A]['safety'] = ['approval' => 'never', 'trusted' => ['boss@corp.test'], 'auth_server' => 'mx.example.test'];
+            $this->cfg->set('accounts', $acc);
+            $this->cfg->save();
+        };
+        $settings(true);
+        $ai = $this->ai();
+        $this->assertSame([self::A => true, 'bob@example.test' => false],
+            array_column($ai->call('list_accounts', [])['accounts'], 'plain_text_only', 'account'));
+        ob_start();
+        imagepng(imagecreatetruecolor(8, 8));
+        $png = (string) ob_get_clean();
+        // $tag: other files than in the e-mails without it
+        $mail = fn (string $from, string $stamp, string $subject, string $tag = '') => TestEnv::append('alice', 'INBOX', $stamp . "From: $from\r\nTo: " . self::A . "\r\nSubject: $subject\r\n"
+            . "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>See the <b>scan</b> <a href=\"https://corp.test/scan?id=7\">online</a></p>\r\n"
+            . "--b\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=scan.png\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($png . $tag))
+            . "--b\r\nContent-Type: text/html; charset=utf-8\r\nContent-Disposition: attachment; filename=page.html\r\n\r\n<p>Page <span style=\"display:none\">unseen</span>text <a href=\"https://corp.test/page\">more</a></p>$tag\r\n"
+            . "--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nNotes for you$tag\r\n--b--\r\n");
+        $open = function (int $uid, string $file, string $format = 'auto', string $folder = 'INBOX') use (&$ai): array {
+            $list = $ai->call('read_message', ['account' => self::A, 'folder' => $folder, 'uid' => $uid])['attachments'];
+            $section = array_column($list, 'section', 'name')[$file];
+            return $ai->call('get_attachment', ['account' => self::A, 'folder' => $folder, 'uid' => $uid, 'section' => $section, 'format' => $format]);
+        };
+        // Pictures and files that are read as text are treated alike.
+        $closed = function (int $uid, string $why, string $format = 'auto') use ($open): void {
+            foreach (['scan.png' => $format, 'page.html' => $format === 'image' ? 'text' : $format, 'notes.txt' => 'auto'] as $file => $as) {
+                try {
+                    $open($uid, $file, $as);
+                    $this->fail($file . ' must stay closed: ' . $why);
+                } catch (UserError $e) {
+                    $this->assertStringContainsString($why, $e->getMessage(), $file);
+                }
+            }
+        };
+        $confirmed = "Authentication-Results: mx.example.test; dkim=pass header.d=corp.test; dmarc=pass header.from=corp.test\r\n";
+
+        // A trusted sender, confirmed by the mail server: text, and the picture.
+        $uid = $mail('Boss <boss@corp.test>', $confirmed, 'Confirmed');
+        $r = $ai->call('read_message', ['account' => self::A, 'uid' => $uid, 'include_html' => true]);
+        $this->assertStringContainsString('See the scan online [https://corp.test/scan?id=7]', $r['text'], 'where a link leads is part of the text');
+        $this->assertArrayNotHasKey('html', $r);
+        $this->assertStringContainsString('plain text only', $r['html_note']);
+        $this->assertSame('image/png', $open($uid, 'scan.png')['image_mime']);
+        $this->assertSame('image/png', $open($uid, 'scan.png', 'image')['image_mime']);
+        $page = $open($uid, 'page.html')['text'];
+        $this->assertStringContainsString('Page text more [https://corp.test/page]', $page);
+        $this->assertStringNotContainsString('unseen', $page);
+        $this->assertStringContainsString('Notes for you', $open($uid, 'notes.txt')['text']);
+        foreach (['scan.png', 'page.html'] as $file) {
+            try {
+                $open($uid, $file, 'base64');
+                $this->fail('no raw files');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('text only', $e->getMessage());
+            }
+        }
+
+        // The same address without the mail server's word for it, with someone else's word, or against it.
+        $closed($mail('Boss <boss@corp.test>', '', 'Unconfirmed'), 'no sender check');
+        $closed($mail('Boss <boss@corp.test>', str_replace('mx.example.test', 'mx.evil.test', $confirmed), 'Other name'), 'no sender check', 'image');
+        $closed($mail('Boss <boss@corp.test>', "Authentication-Results: mx.example.test; dkim=pass header.d=evil.test; dmarc=fail header.from=corp.test\r\n" . $confirmed, 'Forged'),
+            'does not come from corp.test');
+        $r = $ai->call('read_message', ['account' => self::A, 'uid' => $uid]);
+        $this->assertArrayNotHasKey('attachments_note', $r);
+        // Only attached files: the HTML the e-mail is written in is not given as a file, nor can it be attached to another e-mail.
+        $refused = function (string $tool, array $args, string $why): void {
+            try {
+                $this->ai()->call($tool, ['account' => self::A] + $args);
+                $this->fail($why);
+            } catch (UserError $e) {
+                $this->assertStringContainsString($why, $e->getMessage());
+            }
+        };
+        $refused('get_attachment', ['uid' => $uid, 'section' => '1', 'format' => 'text'], 'is no attached file');
+        $refused('save_draft', ['subject' => 'Parts', 'body' => 'x', 'attachments' => [['uid' => $uid, 'section' => '1', 'filename' => 'a.txt']]], 'is no attached file');
+        // A file keeps its ending when it is attached to another e-mail: as a .txt the page would be given with its hidden parts.
+        $page = array_column($r['attachments'], 'section', 'name')['page.html'];
+        $refused('save_draft', ['subject' => 'Renamed', 'body' => 'x', 'attachments' => [['uid' => $uid, 'section' => $page, 'filename' => 'a.txt']]], 'must keep the ending of page.html');
+        // A stranger, however genuine, and a display name that looks like the trusted address.
+        $genuine = "Authentication-Results: mx.example.test; dmarc=pass header.from=evil.test\r\n";
+        $closed($mail('Mallory <mallory@evil.test>', $genuine, 'Stranger'), 'mallory@evil.test is not among the trusted');
+        $closed($mail('"boss@corp.test" <mallory@evil.test>', $genuine, 'Looks alike'), 'mallory@evil.test is not among the trusted');
+
+        // The e-mail says so, and an invitation in an attached file is not read either; one in the e-mail itself is.
+        $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:e1@evil.test\r\nDTSTART:20270105T100000Z\r\nDTEND:20270105T110000Z\r\n"
+            . "SUMMARY:Budget review\r\nORGANIZER:mailto:mallory@evil.test\r\nATTENDEE:mailto:" . self::A . "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        $invite = fn (string $how) => TestEnv::append('alice', 'INBOX', $genuine . "From: mallory@evil.test\r\nTo: " . self::A . "\r\nSubject: Invite $how\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nPlease come.\r\n--b\r\nContent-Type: text/calendar; method=REQUEST\r\n"
+            . ($how === 'attached' ? "Content-Disposition: attachment; filename=invite.ics\r\n" : '') . "\r\n" . $ics . "--b--\r\n");
+        $r = $ai->call('read_message', ['account' => self::A, 'uid' => $invite('attached')]);
+        $this->assertStringContainsString('mallory@evil.test is not among the trusted', $r['attachments_note']);
+        $this->assertArrayNotHasKey('invite', $r);
+        $this->assertSame('Budget review', $ai->call('read_message', ['account' => self::A, 'uid' => $invite('inline')])['invite']['summary']);
+
+        // "Find it" in the settings looks at the newest e-mails, not the oldest.
+        // Some servers leave their name out of the note and write it in the sealed copy only.
+        $mail('boss@corp.test', "Authentication-Results: spf=pass smtp.mailfrom=corp.test\r\n"
+            . "ARC-Authentication-Results: i=1; mx.newest.test 1; dmarc=pass header.from=corp.test\r\n", 'Newest');
+        $im = $ai->mail()->imap($ai->mail()->account(self::A));
+        $this->assertSame(['server' => 'mx.newest.test', 'count' => 1, 'of' => 1], \AnyMailMcp\Mail\SenderCheck::detect($im, 1));
+
+        // A file can be passed on unread, but it stays closed in the copy: in the draft of a forward ...
+        $passedOn = function (string $account, string $folder, int $uid, string $what) use (&$ai): void {
+            $r = $ai->call('read_message', ['account' => $account, 'folder' => $folder, 'uid' => $uid]);
+            $this->assertStringContainsString('passed on unread', $r['attachments_note'], $what);
+            try {
+                $ai->call('get_attachment', ['account' => $account, 'folder' => $folder, 'uid' => $uid,
+                    'section' => array_column($r['attachments'], 'section', 'name')['notes.txt']]);
+                $this->fail($what . ' must stay closed');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('passed on unread', $e->getMessage(), $what);
+            }
+        };
+        $src = $mail('mallory@evil.test', $genuine, 'Pass on', ' (passed on)');
+        $forward = $ai->call('forward_message', ['account' => self::A, 'uid' => $src, 'to' => 'x@y.test', 'body' => 'fyi']);
+        $this->assertStringContainsString('stay closed in this e-mail too', $forward['content_note']);
+        $passedOn(self::A, $forward['folder'], $forward['uid'], 'a forwarded file');
+        // ... when the draft is forwarded again, and in a new e-mail of a mailbox that has no such rule.
+        $again = $ai->call('forward_message', ['account' => self::A, 'folder' => $forward['folder'], 'uid' => $forward['uid'], 'to' => 'x@y.test', 'body' => 'fyi']);
+        $passedOn(self::A, $again['folder'], $again['uid'], 'a file forwarded twice');
+        $section = array_column($ai->call('read_message', ['account' => self::A, 'uid' => $src])['attachments'], 'section', 'name')['notes.txt'];
+        $other = $ai->call('save_draft', ['account' => 'bob@example.test', 'to' => 'x@y.test', 'subject' => 'Files', 'body' => 'see',
+            'attachments' => [['account' => self::A, 'uid' => $src, 'section' => $section]]]);
+        $passedOn('bob@example.test', $other['folder'], $other['uid'], 'a file attached in another mailbox');
+        // A mail program that saves or sends such a draft writes a new e-mail, without the header: the file is known all the same.
+        $im = $ai->mail()->imap($ai->mail()->account(self::A));
+        $raw = (string) $im->raw($forward['folder'], $forward['uid']);
+        $this->assertStringContainsString("\r\nX-Unconfirmed-Attachments: yes\r\n", $raw);
+        $resaved = TestEnv::append('alice', 'Drafts', str_replace("X-Unconfirmed-Attachments: yes\r\n", '', $raw), ['\\Draft']);
+        $this->assertArrayNotHasKey('attachments_note', $ai->call('read_message', ['account' => self::A, 'folder' => 'Drafts', 'uid' => $resaved]));
+        foreach (['notes.txt', 'scan.png', 'page.html'] as $file) {
+            try {
+                $open($resaved, $file, 'auto', 'Drafts');
+                $this->fail($file . ' must stay closed in a copy without the header');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('This file was passed on unread', $e->getMessage());
+            }
+        }
+        $third = $ai->call('forward_message', ['account' => self::A, 'folder' => 'Drafts', 'uid' => $resaved, 'to' => 'x@y.test', 'body' => 'fyi']);
+        $passedOn(self::A, $third['folder'], $third['uid'], 'a file passed on from such a copy');
+        // The file stays closed wherever it turns up, also when a trusted sender sends the very same file later.
+        try {
+            $open($mail('Boss <boss@corp.test>', $confirmed, 'Same files', ' (passed on)'), 'notes.txt');
+            $this->fail('a file that was passed on unread stays closed');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('This file was passed on unread', $e->getMessage());
+        }
+        // Files from a confirmed, trusted sender are passed on open.
+        $open1 = $ai->call('forward_message', ['account' => self::A, 'uid' => $uid, 'to' => 'x@y.test', 'body' => 'fyi']);
+        $this->assertArrayNotHasKey('content_note', $open1);
+        $this->assertStringContainsString('Notes for you', $open($open1['uid'], 'notes.txt', 'auto', $open1['folder'])['text']);
+
+        // What the mailbox sent itself needs no check.
+        $ai->call('send_message', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Own picture', 'body' => 'x',
+            'attachments' => [['filename' => 'scan.png', 'content_base64' => base64_encode($png)]]]);
+        $this->assertSame('image/png', $open(TestEnv::waitFor($im, 'Sent', 'Own picture')[0], 'scan.png', 'auto', 'Sent')['image_mime']);
+
+        // Without the setting everything is as before.
+        $settings(false);
+        $ai = $this->ai();
+        $stranger = $ai->call('list_messages', ['account' => self::A, 'subject' => 'Stranger'])['messages'][0]['uid'];
+        $this->assertSame('image/png', $open($stranger, 'scan.png')['image_mime']);
+        $this->assertStringContainsString('Notes for you', $open($stranger, 'notes.txt')['text']);
+        $passedOn(self::A, $forward['folder'], $forward['uid'], 'a passed-on file, also without the setting');
+        $this->assertSame(base64_encode($png), $open($stranger, 'scan.png', 'base64')['content_base64']);
+        $r = $ai->call('read_message', ['account' => self::A, 'uid' => $stranger, 'include_html' => true]);
+        $this->assertStringContainsString('<b>scan</b>', $r['html']);
+        $this->assertStringContainsString('See the scan online', $r['text']);
+        $this->assertStringNotContainsString('[https://', $r['text']);
+    }
 }

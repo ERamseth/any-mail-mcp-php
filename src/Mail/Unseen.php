@@ -127,7 +127,7 @@ final class Unseen
     {
         $bare = function (string $s) use ($links): string {
             foreach ($links as $link) {
-                $short = rtrim((string) preg_replace('~^(https?://(www\.)?|mailto:|tel:)~i', '', $link), '/');
+                $short = Mime::bareLink($link);
                 $s = str_replace(['(' . $link . ')', '(' . $short . ')'], '', $s);
             }
             return preg_replace('/[\s\x{00A0}]+/u', '', Visible::cleanText($s)[0]) ?? $s;
