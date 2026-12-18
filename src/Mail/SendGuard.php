@@ -14,7 +14,7 @@ use Throwable;
  *  - e-mails to recipients this mailbox never wrote to wait for a person's approval (or every e-mail, or none – per mailbox),
  *  - more than N e-mails per hour wait for approval,
  *  - moving or deleting more than N messages within an hour, and permanent deletion, wait for approval.
- * "Known" recipients: the mailbox's own domain, the trusted list, addresses it sent to before (remembered, or found in Sent).
+ * "Known" recipients: the trusted list, addresses it sent to before (remembered, or found in Sent).
  */
 final class SendGuard
 {

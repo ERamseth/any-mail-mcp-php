@@ -52,7 +52,7 @@ final class Outbox
         if ($c['body'] === '') {
             $c['body'] = Mime::htmlToText((string) $c['html']); // before a signature or quote is added to it
         }
-        if (($args['signature'] ?? true) !== false) {
+        if (($args['signature'] ?? false) === true) { // only when asked for
             $c = $this->signature->apply($acc, $c);
         }
         return $c;

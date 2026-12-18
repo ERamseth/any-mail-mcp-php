@@ -71,7 +71,7 @@ final class Tools
             'to' => $s('Comma-separated addresses'), 'cc' => $s('Comma-separated addresses'), 'bcc' => $s('Comma-separated addresses'),
             'subject' => $s(), 'body' => $s('Plain-text body'),
             'html' => $s('Optional HTML body; the message then has a text and an HTML version. Not used for mailboxes with plain_text_only (see list_accounts)'),
-            'signature' => $b('Append the account signature, if configured (default true)'),
+            'signature' => $b('Append the account signature, if configured (default false)'),
             'attachments' => $attachments,
         ];
         $filters = [

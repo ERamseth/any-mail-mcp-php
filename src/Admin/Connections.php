@@ -74,7 +74,8 @@ final class Connections
         $ui = $this->ui;
         if ($callback === '' || strlen($callback) > 500 || !$ui->oauth->redirectAllowed($callback)) {
             return [null, 'Paste the callback URL exactly as your app shows it (for ChatGPT it starts with https://chatgpt.com/). '
-                . 'Allowed hosts: ' . implode(', ', $ui->cfg->redirectHosts()) . '.'];
+                . 'Allowed hosts: ' . implode(', ', $ui->cfg->redirectHosts()) . '. Out of the box only Claude may sign in; '
+                . 'the Guide shows under "Connect" how an admin allows another app.'];
         }
         $host = (string) parse_url($callback, PHP_URL_HOST);
         $name = (str_contains($host, 'chatgpt') ? 'ChatGPT' : (str_contains($host, 'claude') ? 'Claude' : $host)) . ' (set up by hand)';

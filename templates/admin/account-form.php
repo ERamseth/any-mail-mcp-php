@@ -72,12 +72,12 @@ IMAP is for reading, SMTP for sending.</p>
       <b>Approvals</b> until the person who asked (or an admin) sends it.</p>
     <?php $sf = $acc['safety']; ?>
     <label>When sending needs approval</label>
-    <?php foreach (['new' => ['Only for new recipients (recommended)', 'Replies and e-mails to addresses this mailbox wrote to before go out directly – also colleagues on your own company domain (not on public providers like Gmail or Outlook.com) and the trusted addresses below. The first e-mail to anyone else waits for you. This stops e-mails that trick Claude into sending data to strangers.'],
+    <?php foreach (['new' => ['Only for new recipients (recommended)', 'Replies and e-mails to addresses this mailbox wrote to before go out directly – also to the trusted addresses below. The first e-mail to anyone else waits for you. This stops e-mails that trick Claude into sending data to strangers.'],
         'always' => ['Always', 'Every e-mail waits until a person clicks "Send". Safest, one click more.'],
         'never' => ['Never', 'E-mails go out directly (only the hourly limit applies).']] as $v => [$l, $h]): ?>
     <label class="check"><input type="radio" name="safety[approval]" value="<?= $v ?>"<?= $sf['approval'] === $v ? ' checked' : '' ?>> <span><?= $e($l) ?><span class="hint" style="display:block"><?= $e($h) ?></span></span></label>
     <?php endforeach ?>
-    <label for="trusted">Trusted addresses and domains <span class="muted">(optional, one per line – e.g. <code>accountant@firm.com</code> or <code>@partner.com</code>)</span></label>
+    <label for="trusted">Trusted addresses and domains <span class="muted">(optional, one per line – e.g. <code>accountant@firm.com</code> or <code>@partner.com</code>; your own domain counts only if you list it)</span></label>
     <textarea id="trusted" name="safety[trusted]" rows="3" style="min-height:70px"><?= $e(implode("\n", $sf['trusted'])) ?></textarea>
     <div class="grid">
       <div><label for="mph">Max. e-mails per hour</label><input id="mph" type="number" min="1" max="500" name="safety[max_per_hour]" value="<?= (int) $sf['max_per_hour'] ?>">
@@ -88,7 +88,7 @@ IMAP is for reading, SMTP for sending.</p>
     <label class="check"><input type="checkbox" name="plain_text" value="1"<?= $acc['plain_text'] ? ' checked' : '' ?>> <span>Extra plain text protection<span class="hint" style="display:block"><b>Reading:</b> Claude
       gets e-mails and attachments as text: no raw HTML and no raw files. Where a link leads is written behind its text in brackets. Attachments – PDF, Word, Excel,
       HTML and text files, and pictures, attached or inside the text – are only opened when the sender is one of the trusted addresses and domains above
-      (or a colleague on your own domain) and your mail server confirmed that the e-mail really comes from there.<br>
+      and your mail server confirmed that the e-mail really comes from there.<br>
       <b>Writing:</b> e-mails and drafts that Claude writes from this mailbox have no HTML version: no formatting, no pictures, no hidden parts, and the signature as text.
       A draft with an HTML version that was written elsewhere is not sent by Claude.</span></span></label>
     <label for="auth">Your mail server's name in its sender check <span class="muted">(for attachments from trusted senders)</span></label>

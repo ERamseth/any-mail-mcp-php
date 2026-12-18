@@ -82,6 +82,14 @@ final class SecurityTest extends TestCase
             'https://evil.com%2f@claude.ai/', 'https://evil.com/claude.ai', 'http://claude.ai/cb'] as $bad) {
             $this->assertFalse($oauth->redirectAllowed($bad), $bad);
         }
+        // Out of the box only Claude's own hosts may sign in; an admin adds the others.
+        $this->cfg->set('oauth_redirect_hosts', null);
+        $this->assertSame(['claude.ai', 'claude.com'], $this->cfg->redirectHosts());
+        $oauth = OAuth::forConfig($this->cfg);
+        foreach (['https://claude.ai/api/mcp/auth_callback' => true, 'https://claude.com/cb' => true, 'https://chatgpt.com/connector_platform_oauth_redirect' => false,
+            'http://localhost:6274/oauth/callback' => false, 'http://127.0.0.1:33418/' => false] as $uri => $allowed) {
+            $this->assertSame($allowed, $oauth->redirectAllowed($uri), $uri);
+        }
     }
 
     public function testSavingDoesNotUndoWhatAnotherRequestSaved(): void

@@ -87,6 +87,13 @@ final class AdminFlowTest extends TestCase
         // The new mailbox is pre-ticked for the admin who adds it.
         $this->assertSame(1, preg_match('~name="access\[([a-z0-9]+)\]" value="1" checked~', $html, $m), 'admin pre-selected');
         $me = $m[1];
+        // What a new mailbox starts with: nothing allowed, text only, 20 e-mails an hour, nobody trusted.
+        $this->assertSame(0, preg_match('~name="permissions\[[a-z]+\]" value="1" checked~', $html));
+        $this->assertStringContainsString('name="plain_text" value="1" checked', $html);
+        $this->assertStringContainsString('name="safety[approval]" value="new" checked', $html);
+        $this->assertStringContainsString('name="safety[max_per_hour]" value="20"', $html);
+        $this->assertStringContainsString('name="safety[max_bulk]" value="50"', $html);
+        $this->assertMatchesRegularExpression('~<textarea id="trusted"[^>]*></textarea>~', $html);
         $form = fn (int $smtpPort) => ['csrf' => $csrf, 'action' => 'save', 'name' => 'Alice', 'language' => 'de', 'access' => [$me => '1'],
             'imap' => ['host' => TestEnv::HOST, 'port' => 3993, 'encryption' => 'ssl', 'username' => 'alice@example.test', 'skip_cert' => '1'],
             'smtp' => ['host' => TestEnv::HOST, 'port' => $smtpPort, 'encryption' => 'ssl', 'username' => 'alice@example.test', 'skip_cert' => '1', 'same_password' => '1'],
@@ -173,7 +180,20 @@ final class AdminFlowTest extends TestCase
         // Manual OAuth setup (hoster firewall blocks ChatGPT's automatic registration).
         [, , $html] = $this->http('POST', '/admin/connections', ['csrf' => $csrf, 'action' => 'manual_client', 'callback' => 'https://evil.example/cb']);
         $this->assertStringContainsString('Allowed hosts', $html);
+        // A fresh installation lets only Claude sign in. The Guide tells an admin how to allow another app.
         $cb = 'https://chatgpt.com/connector/oauth/abc123';
+        $html = $this->http('POST', '/admin/connections', ['csrf' => $csrf, 'action' => 'manual_client', 'callback' => $cb])[2];
+        $this->assertStringContainsString('Allowed hosts: claude.ai, claude.com.', $html);
+        $guide = $this->http('GET', '/help')[2];
+        $this->assertStringContainsString('php bin/amm set oauth_redirect_hosts \'[&quot;claude.ai&quot;,&quot;claude.com&quot;,&quot;chatgpt.com&quot;]\'', $guide);
+        $this->assertStringContainsString('To allow Claude Code', $guide);
+        putenv('ANY_MAIL_MCP_DATA=' . $this->dataDir);
+        $cfg = \AnyMailMcp\Config::load(dirname(__DIR__, 2));
+        $cfg->set('oauth_redirect_hosts', ['claude.ai', 'claude.com', 'chatgpt.com']);
+        $cfg->save();
+        $guide = $this->http('GET', '/help')[2];
+        $this->assertStringNotContainsString('To allow ChatGPT', $guide);
+        $this->assertStringContainsString('To allow Claude Code', $guide);
         [$st, , $html] = $this->http('POST', '/admin/connections', ['csrf' => $csrf, 'action' => 'manual_client', 'callback' => $cb]);
         $this->assertSame(200, $st);
         $this->assertMatchesRegularExpression('~<code>(c_[a-f0-9]{32})</code>~', $html);

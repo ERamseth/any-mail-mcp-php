@@ -11,7 +11,7 @@ use Throwable;
  */
 final class UpdateCheck
 {
-    public const REPO = 'dave2sidefyn/any-mail-mcp-php';
+    public const REPO = 'ERamseth/any-mail-mcp-php';
     private const INTERVAL = 86400;
     private const RETRY_AFTER_ERROR = 6 * 3600;
 

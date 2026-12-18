@@ -75,7 +75,8 @@ final class SafetyTest extends TestCase
         $this->assertStringContainsString('All invoices attached.', $items[0]['summary']['text']);
         $this->assertSame(1, $queue->count('admin'));
 
-        // Colleagues on the same domain are known.
+        // Colleagues on the same domain are only known once the domain is listed as trusted.
+        $this->safety(['trusted' => ['@example.test']]);
         $this->assertTrue($this->ai()->call('send_message', ['to' => 'bob@example.test'] + $mail)['sent']);
 
         // A person approves: sent exactly as queued, and the stranger is known from now on.
@@ -182,13 +183,14 @@ final class SafetyTest extends TestCase
         }
     }
 
-    public function testPublicProviderDomainIsNotTrusted(): void
+    public function testTheOwnDomainIsNotTrustedUnlessListed(): void
     {
         $mail = $this->approved()->mail();
         $guard = new SendGuard($this->cfg, $mail, ['id' => 'admin', 'name' => null, 'app' => null], 'https://x');
         $acc = $mail->account(self::A);
-        $this->assertSame([], $guard->check($acc, ['bob@example.test'])['new'], 'company domain: colleague');
-        $this->assertSame(['bob@gmail.com'], $guard->check(['email' => 'alice@gmail.com'] + $acc, ['bob@gmail.com'])['new']);
+        $this->assertSame(['bob@example.test', self::A], $guard->check($acc, ['bob@example.test', self::A])['new'], 'a colleague, and the mailbox itself');
+        $acc['safety']['trusted'] = ['@example.test'];
+        $this->assertSame([], $guard->check($acc, ['bob@example.test', self::A])['new']);
     }
 
     public function testRoutingAddressOnTheOwnDomainIsNotTrusted(): void
@@ -196,7 +198,7 @@ final class SafetyTest extends TestCase
         $mail = $this->approved()->mail();
         $guard = new SendGuard($this->cfg, $mail, ['id' => 'admin', 'name' => null, 'app' => null], 'https://x');
         $acc = $mail->account(self::A);
-        $acc['safety']['trusted'] = ['@partner.test'];
+        $acc['safety']['trusted'] = ['@partner.test', '@example.test'];
         $routed = ['eve%evil.test@example.test', 'evil.test!eve@example.test', '"eve@evil.test"@example.test', 'eve%evil.test@partner.test'];
         foreach ($routed as $address) {
             $this->assertNotFalse(filter_var($address, FILTER_VALIDATE_EMAIL), $address . ' is a valid address');
@@ -204,6 +206,7 @@ final class SafetyTest extends TestCase
         $this->assertSame($routed, $guard->check($acc, $routed)['new'], 'each one needs approval');
         $this->assertSame([], $guard->check($acc, ['bob.b+tag@example.test', 'dan@partner.test'])['new'], 'plain addresses still trusted');
 
+        $this->safety(['trusted' => ['@example.test']]);
         $r = $this->ai()->call('send_message', ['account' => self::A, 'to' => 'eve%evil.test@example.test', 'subject' => 'Hi', 'body' => 'x']);
         $this->assertTrue($r['pending_approval'] ?? false);
     }
@@ -487,7 +490,7 @@ final class SafetyTest extends TestCase
         };
 
         // HTML alone becomes text, with the addresses of links written out; the signature comes as text.
-        $r = $ai->call('send_message', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Plain one',
+        $r = $ai->call('send_message', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Plain one', 'signature' => true,
             'html' => '<h1>Offer</h1><p>See <a href="https://example.com/offer">our offer</a>.</p><!-- note -->']);
         $this->assertTrue($r['sent']);
         $this->assertStringContainsString('plain text only', $r['content_note']);

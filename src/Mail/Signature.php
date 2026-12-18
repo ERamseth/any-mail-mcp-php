@@ -10,8 +10,8 @@ namespace AnyMailMcp\Mail;
  *   text, html,                       one signature, or
  *   variants => [[text, html], ...],  several, one picked at random per message (rotation)
  *   images => [key => file],          logo files in <data>/signature-assets/, referenced in html as "cid:key"
- *   images_mode => link|embed,        link (default): hosted URL, no attachment, no paperclip icon
- * ]                                   embed: inline multipart/related part (shows when images are blocked)
+ *   images_mode => embed|link,        embed (default): inline multipart/related part (shows when images are blocked)
+ * ]                                   link: hosted URL, no attachment, no paperclip icon
  *
  * Tip for crisp logos: store PNGs at 2x the display size and set width/height in the html.
  */

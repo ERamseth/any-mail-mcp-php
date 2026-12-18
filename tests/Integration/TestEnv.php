@@ -38,7 +38,10 @@ final class TestEnv
         return $dir;
     }
 
-    /** Writes config + key into $dataDir and returns the loaded Config. */
+    /**
+     * Writes config + key into $dataDir and returns the loaded Config. Unlike a fresh installation, the mailboxes are
+     * not text-only and apps on this computer may sign in: most tests need both, and those of the defaults say so.
+     */
     public static function install(string $dataDir, array $permissions = ['send' => true, 'move' => true, 'delete' => true, 'folders' => true]): Config
     {
         putenv('ANY_MAIL_MCP_DATA=' . $dataDir);
@@ -49,10 +52,11 @@ final class TestEnv
             $server = fn (int $port) => ['host' => self::HOST, 'port' => $port, 'encryption' => 'ssl', 'username' => "$u@example.test",
                 'password' => $crypto->encrypt('secret'), 'validate_cert' => false];
             $accounts["$u@example.test"] = ['name' => ucfirst($u) . ' Test', 'language' => $u === 'alice' ? 'de' : 'en',
-                'imap' => $server(3993), 'smtp' => $server(3465), 'permissions' => $permissions, 'save_sent' => true];
+                'imap' => $server(3993), 'smtp' => $server(3465), 'permissions' => $permissions, 'save_sent' => true, 'plain_text' => false];
         }
         $cfg->set('admin_password_hash', password_hash('correct horse battery', PASSWORD_DEFAULT));
         $cfg->set('accounts', $accounts);
+        $cfg->set('oauth_redirect_hosts', ['claude.ai', 'claude.com', 'chatgpt.com', 'localhost', '127.0.0.1']);
         $cfg->save();
         return $cfg;
     }

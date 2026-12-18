@@ -214,7 +214,7 @@ final class TeamFlowTest extends TestCase
         $token = $this->connect('admin', 'correct horse battery');
         $page = '/admin/account?email=bob%40example.test';
         [, , $html] = $this->http('GET', $page);
-        $this->assertSame(1, preg_match('~<input type="checkbox" name="plain_text" value="1">~', $html), 'off by default');
+        $this->assertSame(1, preg_match('~<input type="checkbox" name="plain_text" value="1">~', $html), 'off in the test setup (a new mailbox starts with it on, see AdminFlowTest)');
         $server = fn (int $port) => ['host' => TestEnv::HOST, 'port' => $port, 'encryption' => 'ssl', 'username' => 'bob@example.test', 'skip_cert' => '1'];
         preg_match_all('~name="access\[([a-z0-9]+)\]" value="1" checked~', $html, $m);
         $form = ['csrf' => self::csrf($html), 'action' => 'save', 'name' => 'Bob Test', 'language' => 'en', 'imap' => $server(3993),

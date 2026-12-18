@@ -82,8 +82,8 @@ $q = '?email=' . rawurlencode($acc['email']);
   <?php endif ?>
   <input id="logo" type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp">
   <p class="hint">Upload it at twice the display size (e.g. 300 × 80 px for 150 × 40) so it is sharp. In the editor, the <b>Logo</b> button inserts it.</p>
-  <label class="check"><input type="radio" name="images_mode" value="link"<?= $sig['images_mode'] === 'link' ? ' checked' : '' ?>> Link the logo (recommended – no paperclip icon; some mail apps ask before showing images)</label>
-  <label class="check"><input type="radio" name="images_mode" value="embed"<?= $sig['images_mode'] === 'embed' ? ' checked' : '' ?>> Embed the logo in every e-mail (always visible, shows as attachment in some apps)</label>
+  <label class="check"><input type="radio" name="images_mode" value="link"<?= $sig['images_mode'] === 'link' ? ' checked' : '' ?>> Link the logo (no paperclip icon; some mail apps ask before showing images)</label>
+  <label class="check"><input type="radio" name="images_mode" value="embed"<?= $sig['images_mode'] === 'embed' ? ' checked' : '' ?>> Embed the logo in every e-mail (the default – always visible, shows as attachment in some apps)</label>
   <div class="row"><button>Save logo settings</button><a class="button secondary" href="<?= $e($ui->url('/admin')) ?>">Back</a></div>
 </form>
 <?php endif ?>
