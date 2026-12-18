@@ -18,7 +18,10 @@ use Throwable;
  *
  * Some servers leave their name out there and write it only in the sealed copy of the note (ARC-Authentication-Results).
  * Sealed copies are passed on by every server as they are, so one further down may be the sender's own: a sealed copy
- * counts only when the server wrote no note of its own, and then only the topmost of all sealed copies.
+ * counts only when the server wrote no note under its name, and then only the topmost of all sealed copies. Even that
+ * one may be the sender's: a server adds no sealed copy to an e-mail that arrives with a broken seal (RFC 8617, 5.1),
+ * and a sender can break one on purpose. So the note without a name, which such a server puts on top of all others,
+ * has to confirm the sender as well.
  */
 final class SenderCheck
 {
@@ -38,14 +41,25 @@ final class SenderCheck
         }
         $notes = self::notes($head);
         $mine = fn (array $note) => self::isServer($note['server'], $server);
-        $used = array_values(array_filter($notes, fn ($n) => !$n['sealed'] && $mine($n)));
-        if ($used === []) {
-            $sealed = array_values(array_filter($notes, fn ($n) => $n['sealed']))[0] ?? null;
-            $used = $sealed !== null && $mine($sealed) ? [$sealed] : [];
+        $plain = array_values(array_filter($notes, fn ($n) => !$n['sealed']));
+        $used = array_values(array_filter($plain, $mine));
+        if ($used !== []) {
+            return self::unconfirmed($used, $from);
         }
-        if ($used === []) {
+        // The name is in the sealed copy only: the topmost one, together with the topmost note, which has no name then.
+        $sealed = array_values(array_filter($notes, fn ($n) => $n['sealed']))[0] ?? null;
+        if ($sealed === null || !$mine($sealed) || ($plain[0]['server'] ?? null) !== '') {
             return 'the mail server put no sender check on this e-mail';
         }
+        return self::unconfirmed([$sealed], $from) ?? self::unconfirmed([$plain[0]], $from);
+    }
+
+    /**
+     * Why these notes of the mail server do not confirm the sender, or null if they do.
+     * @param non-empty-list<array{unclear: bool, results: array<string, list<array<string, string>>>}> $used topmost first
+     */
+    private static function unconfirmed(array $used, string $from): ?string
+    {
         $domain = Mime::domain($from);
         $first = []; // kind of check => results in the topmost note that has it
         foreach ($used as $note) {

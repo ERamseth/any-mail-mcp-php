@@ -75,6 +75,18 @@ final class SenderCheckTest extends TestCase
                 . "ARC-Authentication-Results: i=1; mx.example.test 1; auth=pass smtp.auth=boss@corp.test; dmarc=pass header.from=corp.test\r\n", 'did not confirm'],
             'a forged sealed copy below the real one' => ["Authentication-Results: spf=fail smtp.mailfrom=corp.test\r\nARC-Authentication-Results: i=2; mx.other.test; spf=fail\r\n"
                 . "ARC-Authentication-Results: i=1; mx.example.test$pass\r\n", 'no sender check'],
+            // A sender can also bring a sealed copy with a broken seal: the server adds none of its own then, so the
+            // sender's is the topmost. The note that the server writes without its name has to agree.
+            'a forged sealed copy that the server left on top' => ["Authentication-Results: spf=fail (sender IP is 192.0.2.9) smtp.mailfrom=corp.test; dkim=none;dmarc=fail action=none header.from=corp.test\r\n"
+                . "ARC-Seal: i=1; a=rsa-sha256; d=example.test; s=arc; cv=fail; b=abc\r\nARC-Authentication-Results: i=1; mx.example.test 1; spf=pass smtp.mailfrom=corp.test$pass\r\n", 'does not come from'],
+            'a forged sealed copy, and the server found nothing' => ["Authentication-Results: spf=softfail smtp.mailfrom=corp.test; dkim=none; dmarc=none header.from=corp.test\r\n"
+                . "ARC-Authentication-Results: i=1; mx.example.test 1$pass\r\n", 'did not confirm'],
+            'a sealed copy that confirms someone else' => ["Authentication-Results: spf=pass smtp.mailfrom=corp.test; dmarc=pass header.from=corp.test\r\n"
+                . "ARC-Authentication-Results: i=1; mx.example.test 1; dmarc=pass header.from=evil.test\r\n", 'did not confirm'],
+            'a sealed copy and a note that cannot be read' => ["Authentication-Results: spf=pass (sender IP smtp.mailfrom=corp.test\r\nARC-Authentication-Results: i=1; mx.example.test 1$pass\r\n", 'cannot be read for certain'],
+            'a sealed copy alone' => ["ARC-Authentication-Results: i=1; mx.example.test 1$pass\r\n", 'no sender check'],
+            'a sealed copy under a note of another server' => ["Authentication-Results: mx.evil.test$pass\r\nAuthentication-Results: spf=pass smtp.mailfrom=corp.test\r\n"
+                . "ARC-Authentication-Results: i=1; mx.example.test 1$pass\r\n", 'no sender check'],
             'signed in, said further down' => ["Authentication-Results: mx.example.test; spf=softfail smtp.mailfrom=corp.test\r\n"
                 . "Authentication-Results: mx.example.test; auth=pass smtp.auth=boss@corp.test\r\n", 'did not confirm'],
             // Text of the sender that the server repeats in a comment must not become a result.
