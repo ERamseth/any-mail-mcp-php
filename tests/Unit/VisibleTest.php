@@ -179,8 +179,7 @@ final class VisibleTest extends TestCase
 
     public function testLinkAddressesAreWrittenBehindTheLinkText(): void
     {
-        $none = null;
-        $text = fn (string $html, bool $links = true) => Visible::body('', '<html><body>' . $html . '</body></html>', $none, $links)['text'];
+        $text = fn (string $html, bool $links = true) => Visible::body('', '<html><body>' . $html . '</body></html>', links: $links)['text'];
         $this->assertSame('See our offer [https://example.com/offer?id=3&x=1] today.',
             $text('<p>See <a href="https://example.com/offer?id=3&amp;x=1">our <b>offer</b></a> today.</p>'));
         $this->assertSame('See our offer today.', $text('<p>See <a href="https://example.com/offer">our offer</a> today.</p>', false), 'only when asked for');

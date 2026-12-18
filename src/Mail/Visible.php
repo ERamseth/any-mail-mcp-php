@@ -149,7 +149,7 @@ final class Visible
      */
     private static function writeLinks(DOMDocument $doc, DOMXPath $xp): void
     {
-        $same = fn (string $s) => strtolower(rtrim((string) preg_replace('~^(https?://(www\.)?|mailto:|tel:)|\s+~i', '', trim($s)), '/'));
+        $same = fn (string $s) => strtolower(Mime::bareLink((string) preg_replace('/\s+/', '', $s)));
         foreach (iterator_to_array($xp->query('//a[@href]') ?: []) as $a) {
             // As a mail program reads it: line breaks and tabs do not count, spaces are part of the address.
             $url = str_replace(' ', '%20', (string) preg_replace('/[\x00-\x1f]+/', '', trim($a->getAttribute('href'))));

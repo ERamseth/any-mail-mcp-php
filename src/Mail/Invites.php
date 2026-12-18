@@ -27,10 +27,7 @@ final class Invites
         $im = $this->mail->imap($acc);
         $m = $im->fetch($folder, $uid);
         $body = $im->body($m);
-        if ($this->mail->attachmentsClosed($acc, $folder, $m->head()) !== null) {
-            $body['attachments'] = []; // only an invitation in the e-mail itself, see MailService::attachmentsClosed()
-        }
-        $inv = self::find($im, $folder, $m, $body);
+        $inv = self::find($im, $folder, $m, $body, $body['attachments'] === [] || $this->mail->attachmentsClosed($acc, $folder, $m) === null);
         if ($inv === null) {
             throw new UserError('No calendar invitation found in this message');
         }
@@ -58,13 +55,16 @@ final class Invites
         return $out + $this->outbox->saveDraft($acc, $c) + ['note' => 'Saved as a draft. Call again with send true (after the user approved) to send it.'];
     }
 
-    /** Parsed invitation from the message body or an .ics attachment, or null. */
-    public static function find(Imap $im, string $folder, MessageInterface $m, array $body): ?array
+    /**
+     * Parsed invitation from the message body or an .ics attachment, or null.
+     * @param bool $files whether attached files may be read, see MailService::attachmentsClosed()
+     */
+    public static function find(Imap $im, string $folder, MessageInterface $m, array $body, bool $files): ?array
     {
         if ($body['calendar'] !== '' && ($i = Invite::parse($body['calendar']))) {
             return $i;
         }
-        foreach ($body['attachments'] as $att) {
+        foreach ($files ? $body['attachments'] : [] as $att) {
             if ((preg_match('/\.ics$/i', $att['name']) || str_starts_with($att['mime_type'], 'text/calendar'))
                 && $att['size_bytes'] <= 2_000_000) { // a large calendar export is no invitation; reading must not fail on it
                 $p = $im->partOf($folder, $m, $att['section'], 2_000_000);

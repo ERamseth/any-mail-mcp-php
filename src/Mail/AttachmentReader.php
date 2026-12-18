@@ -38,8 +38,7 @@ final class AttachmentReader
             $data = Mime::toUtf8($data);
             if ($ext === 'html' || $ext === 'htm') {
                 // Only what a reader of the page sees: text hidden with styles is how instructions get smuggled in.
-                $none = null;
-                return self::okVisible('', Visible::body('', $data, $none, $links));
+                return self::okVisible('', Visible::body('', $data, links: $links));
             }
             return self::ok($data);
         }
@@ -61,9 +60,8 @@ final class AttachmentReader
                     $head .= $h . ': ' . Mime::decodeHeader($value) . "\n";
                 }
             }
-            $none = null;
             $body = BodyText::ofMessage($m);
-            $v = Visible::body($body['text'], $body['html'], $none, $links);
+            $v = Visible::body($body['text'], $body['html'], links: $links);
         } catch (Throwable) {
             return ['text_status' => 'eml_parse_failed'];
         }

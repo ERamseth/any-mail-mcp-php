@@ -618,10 +618,42 @@ final class SafetyTest extends TestCase
         $this->assertArrayNotHasKey('invite', $r);
         $this->assertSame('Budget review', $ai->call('read_message', ['account' => self::A, 'uid' => $invite('inline')])['invite']['summary']);
 
+        // "Find it" in the settings looks at the newest e-mails, not the oldest.
+        $mail('boss@corp.test', "Authentication-Results: mx.newest.test; dmarc=pass header.from=corp.test\r\n", 'Newest');
+        $im = $ai->mail()->imap($ai->mail()->account(self::A));
+        $this->assertSame(['server' => 'mx.newest.test', 'count' => 1, 'of' => 1], \AnyMailMcp\Mail\SenderCheck::detect($im, 1));
+
+        // A file can be passed on unread, but it stays closed in the copy: in the draft of a forward ...
+        $passedOn = function (string $account, string $folder, int $uid, string $what) use (&$ai): void {
+            $r = $ai->call('read_message', ['account' => $account, 'folder' => $folder, 'uid' => $uid]);
+            $this->assertStringContainsString('passed on unread', $r['attachments_note'], $what);
+            try {
+                $ai->call('get_attachment', ['account' => $account, 'folder' => $folder, 'uid' => $uid,
+                    'section' => array_column($r['attachments'], 'section', 'name')['notes.txt']]);
+                $this->fail($what . ' must stay closed');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('passed on unread', $e->getMessage(), $what);
+            }
+        };
+        $src = $mail('mallory@evil.test', $genuine, 'Pass on');
+        $forward = $ai->call('forward_message', ['account' => self::A, 'uid' => $src, 'to' => 'x@y.test', 'body' => 'fyi']);
+        $this->assertStringContainsString('stay closed in this e-mail too', $forward['content_note']);
+        $passedOn(self::A, $forward['folder'], $forward['uid'], 'a forwarded file');
+        // ... when the draft is forwarded again, and in a new e-mail of a mailbox that has no such rule.
+        $again = $ai->call('forward_message', ['account' => self::A, 'folder' => $forward['folder'], 'uid' => $forward['uid'], 'to' => 'x@y.test', 'body' => 'fyi']);
+        $passedOn(self::A, $again['folder'], $again['uid'], 'a file forwarded twice');
+        $section = array_column($ai->call('read_message', ['account' => self::A, 'uid' => $src])['attachments'], 'section', 'name')['notes.txt'];
+        $other = $ai->call('save_draft', ['account' => 'bob@example.test', 'to' => 'x@y.test', 'subject' => 'Files', 'body' => 'see',
+            'attachments' => [['account' => self::A, 'uid' => $src, 'section' => $section]]]);
+        $passedOn('bob@example.test', $other['folder'], $other['uid'], 'a file attached in another mailbox');
+        // Files from a confirmed, trusted sender are passed on open.
+        $open1 = $ai->call('forward_message', ['account' => self::A, 'uid' => $uid, 'to' => 'x@y.test', 'body' => 'fyi']);
+        $this->assertArrayNotHasKey('content_note', $open1);
+        $this->assertStringContainsString('Notes for you', $open($open1['uid'], 'notes.txt', 'auto', $open1['folder'])['text']);
+
         // What the mailbox sent itself needs no check.
         $ai->call('send_message', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Own picture', 'body' => 'x',
             'attachments' => [['filename' => 'scan.png', 'content_base64' => base64_encode($png)]]]);
-        $im = $ai->mail()->imap($ai->mail()->account(self::A));
         $this->assertSame('image/png', $open(TestEnv::waitFor($im, 'Sent', 'Own picture')[0], 'scan.png', 'auto', 'Sent')['image_mime']);
 
         // Without the setting everything is as before.
@@ -630,6 +662,7 @@ final class SafetyTest extends TestCase
         $stranger = $ai->call('list_messages', ['account' => self::A, 'subject' => 'Stranger'])['messages'][0]['uid'];
         $this->assertSame('image/png', $open($stranger, 'scan.png')['image_mime']);
         $this->assertStringContainsString('Notes for you', $open($stranger, 'notes.txt')['text']);
+        $passedOn(self::A, $forward['folder'], $forward['uid'], 'a passed-on file, also without the setting');
         $this->assertSame(base64_encode($png), $open($stranger, 'scan.png', 'base64')['content_base64']);
         $r = $ai->call('read_message', ['account' => self::A, 'uid' => $stranger, 'include_html' => true]);
         $this->assertStringContainsString('<b>scan</b>', $r['html']);

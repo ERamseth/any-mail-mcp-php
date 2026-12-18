@@ -23,15 +23,15 @@ final class SenderCheck
     /**
      * Why the sender is not confirmed, or null if the mail server confirmed that the e-mail comes from $from's domain.
      * @param string $head the raw header block of the e-mail
-     * @param string $from its sender, see from()
-     * @param string $server the mail server's name in its notes; with a leading dot, every server of that domain
+     * @param string $from its sender in lower case, see from()
+     * @param string $server the mail server's name in its notes, lower case; with a leading dot, every server of that domain
      */
     public static function problem(string $head, string $from, string $server): ?string
     {
         if ($server === '') {
             return 'no mail server name is set for the sender check of this mailbox';
         }
-        $domain = strtolower(Mime::domain($from));
+        $domain = Mime::domain($from);
         $first = []; // kind of check => results in the topmost note that has it
         foreach (self::notes($head) as $note) {
             if (self::isServer($note['server'], $server)) {
@@ -41,8 +41,8 @@ final class SenderCheck
         if ($first === []) {
             return 'the mail server put no sender check on this e-mail';
         }
-        $aligned = fn (?string $d) => $d !== null && str_contains($d, '.') && ($d === $domain || str_ends_with($domain, '.' . $d));
-        $part = fn (?string $address) => $address === null ? null : (str_contains($address, '@') ? Mime::domain($address) : $address);
+        $aligned = fn (string $d) => str_contains($d, '.') && ($d === $domain || str_ends_with($domain, '.' . $d));
+        $part = fn (string $address) => str_contains($address, '@') ? Mime::domain($address) : $address;
         foreach ($first['dmarc'] ?? [] as $r) {
             if ($r['result'] === 'fail') {
                 return 'the mail server found that this e-mail does not come from ' . $domain;
@@ -52,17 +52,17 @@ final class SenderCheck
             }
         }
         foreach ($first['dkim'] ?? [] as $r) {
-            if ($r['result'] === 'pass' && $aligned($r['header.d'] ?? $part($r['header.i'] ?? null))) {
+            if ($r['result'] === 'pass' && $aligned($r['header.d'] ?? $part($r['header.i'] ?? ''))) {
                 return null; // signed by the sender's domain, or the domain above it
             }
         }
         foreach ($first['spf'] ?? [] as $r) {
-            if ($r['result'] === 'pass' && $aligned($part($r['smtp.mailfrom'] ?? null))) {
+            if ($r['result'] === 'pass' && $aligned($part($r['smtp.mailfrom'] ?? ''))) {
                 return null;
             }
         }
         foreach ($first['auth'] ?? [] as $r) {
-            if ($r['result'] === 'pass' && ($r['smtp.auth'] ?? '') === strtolower($from)) {
+            if ($r['result'] === 'pass' && ($r['smtp.auth'] ?? '') === $from) {
                 return null; // signed in at the mail server as this address
             }
         }
@@ -90,7 +90,7 @@ final class SenderCheck
      */
     public static function detect(Imap $im, int $sample = 30): ?array
     {
-        $uids = array_slice($im->search('INBOX', []), -$sample);
+        $uids = array_slice($im->search('INBOX', []), 0, $sample); // newest first
         $seen = [];
         foreach ($im->fetchMany('INBOX', $uids, false) as $m) {
             $server = self::notes($m->head())[0]['server'] ?? '';
@@ -111,13 +111,12 @@ final class SenderCheck
     {
         $out = [];
         foreach (self::fields($head, self::HEADERS) as [$name, $value]) {
-            do { // comments, also nested ones
-                $value = preg_replace('/\((?:[^()\\\\]|\\\\.)*\)/', ' ', $value, -1, $n) ?? '';
-            } while ($n > 0);
+            // Comments, also nested ones. One pass each, as the sender writes such headers too, as long as they like.
+            $value = preg_replace('/\((?:[^()\\\\]++|\\\\.|(?R))*+\)/s', ' ', $value) ?? '';
             if ($name === 'arc-authentication-results') {
                 $value = preg_replace('/^\s*i\s*=\s*\d+\s*;/', '', $value) ?? '';
             }
-            $parts = preg_split('/;(?=(?:[^"]*"[^"]*")*[^"]*$)/', $value) ?: [];
+            $parts = preg_split('/"[^"]*"(*SKIP)(*F)|;/', $value) ?: []; // at each ; outside of quotes
             // "name [version]" comes first; a server that leaves its name out has none that could be trusted
             $server = str_contains($parts[0] ?? '', '=') ? '' : strtolower(trim((string) strtok(trim(array_shift($parts) ?? ''), " \t"), '"'));
             $results = [];
@@ -139,7 +138,6 @@ final class SenderCheck
 
     private static function isServer(string $noted, string $server): bool
     {
-        $server = strtolower($server);
         return $noted !== '' && ($noted === $server || ($server[0] === '.' && str_ends_with($noted, $server)));
     }
 
@@ -151,7 +149,7 @@ final class SenderCheck
     private static function fields(string $head, array $names): array
     {
         $out = [];
-        foreach (preg_split('/\r?\n(?![ \t])/', $head) ?: [] as $line) {
+        foreach (Mime::headerLines($head) as $line) {
             $colon = strpos($line, ':');
             $name = $colon === false ? '' : strtolower(trim(substr($line, 0, $colon)));
             if (in_array($name, $names, true)) {

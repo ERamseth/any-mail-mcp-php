@@ -41,6 +41,7 @@ final class Account
             ];
         };
         $perm = (array) ($a['permissions'] ?? []);
+        $authServer = strtolower(trim((string) ($a['safety']['auth_server'] ?? '')));
         return [
             'email' => $email,
             'name' => (string) ($a['name'] ?? ''),
@@ -66,8 +67,7 @@ final class Account
                 ), fn ($t) => preg_match('/^(@?[a-z0-9.-]+\.[a-z]{2,}|[^@\s]+@[a-z0-9.-]+\.[a-z]{2,})$/', $t) === 1))),
                 'max_per_hour' => max(1, min(500, (int) ($a['safety']['max_per_hour'] ?? 10))),
                 'max_bulk' => max(1, min(1000, (int) ($a['safety']['max_bulk'] ?? 50))),
-                'auth_server' => preg_match('/^\.?[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/D', $server = strtolower(trim((string) ($a['safety']['auth_server'] ?? ''))))
-                    ? $server : '',
+                'auth_server' => preg_match('/^\.?[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/D', $authServer) === 1 ? $authServer : '',
             ],
             'signature' => [
                 'text' => self::str($a['signature']['text'] ?? null),

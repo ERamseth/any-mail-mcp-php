@@ -40,13 +40,14 @@ final class Outbox
         }
         if ($acc['plain_text'] && $c['html'] !== null) {
             // The mailbox sends text only. HTML alone becomes text, with the link addresses written out.
-            $c['note'] = $c['body'] === '' ? 'This mailbox sends plain text only: the HTML was turned into text.'
-                : 'This mailbox sends plain text only: the HTML version was left out.';
-            $c['body'] = $c['body'] !== '' ? $c['body'] : Signature::plainText($c['html']);
-            $c['html'] = null;
-            if ($c['body'] === '') {
+            if ($c['body'] !== '') {
+                $c['note'] = 'This mailbox sends plain text only: the HTML version was left out.';
+            } elseif (($c['body'] = Signature::plainText($c['html'])) !== '') {
+                $c['note'] = 'This mailbox sends plain text only: the HTML was turned into text.';
+            } else {
                 throw new UserError('This mailbox sends plain text only, and the HTML contains no text. Give the message as body.');
             }
+            $c['html'] = null;
         }
         if ($c['body'] === '') {
             $c['body'] = Mime::htmlToText((string) $c['html']); // before a signature or quote is added to it
@@ -63,14 +64,16 @@ final class Outbox
         if ($c['to'] === []) {
             throw new UserError('At least one recipient (to) is required');
         }
-        $msg = Mime::withBcc(Mime::build($acc['email'], $acc['name'], $c), $c['bcc']);
+        $msg = self::build($acc, $c);
         return $this->deliver($acc, $msg, array_merge($c['to'], $c['cc'], $c['bcc']))
             + ['attachments' => self::attachmentSummary($c['attachments'])] + self::note($c);
     }
 
     private static function note(array $c): array
     {
-        return isset($c['note']) ? ['content_note' => $c['note']] : [];
+        $notes = array_filter([$c['note'] ?? null, Mime::unconfirmed($c)
+            ? 'Attachments were passed on unread from an e-mail whose sender is not confirmed: they stay closed in this e-mail too.' : null]);
+        return $notes === [] ? [] : ['content_note' => implode(' ', $notes)];
     }
 
     public function saveDraft(array $acc, array $c, ?int $replaceUid = null): array
@@ -92,7 +95,7 @@ final class Outbox
                 $problem = $e->getMessage();
             }
         }
-        $msg = Mime::withBcc(Mime::build($acc['email'], $acc['name'], $c), $c['bcc']);
+        $msg = self::build($acc, $c);
         $uid = $im->append($drafts, $msg, ['\\Draft', '\\Seen']);
         $out = ['saved_as_draft' => true, 'account' => $acc['email'], 'folder' => $drafts, 'uid' => $uid,
             'to' => $c['to'], 'subject' => $c['subject'], 'attachments' => self::attachmentSummary($c['attachments'])] + self::note($c);
@@ -126,7 +129,7 @@ final class Outbox
         // Only a message marked as a draft is removed after sending.
         $removable = Imap::hasFlag($m, '\\draft');
         [$head, $body] = array_pad(preg_split('/\r?\n\r?\n/', $raw, 2), 2, '');
-        $lines = preg_split('/\r?\n(?![ \t])/', rtrim($head)) ?: [];
+        $lines = Mime::headerLines(rtrim($head));
         // Addresses as a MIME parser reads them (like the approval page), so that text in a quoted
         // display name ("x@evil.test" <y@corp.test>) is never taken for an address.
         $parsed = \ZBateson\MailMimeParser\Message::from($head . "\r\n\r\n", false);
@@ -243,15 +246,25 @@ final class Outbox
             }
             if ($forward && ($args['include_attachments'] ?? true) !== false) {
                 $orig = [];
+                $unconfirmed = $b['attachments'] !== [] && $this->mail->attachmentsClosed($acc, $folder, $m) !== null;
                 foreach ($b['attachments'] as $meta) {
                     $p = $im->partOf($folder, $m, $meta['section'], Mime::MAX_ATTACHMENT_BYTES);
-                    $orig[] = ['name' => Mime::safeFilename($p['name']), 'mime' => $p['mime'], 'data' => $p['data']];
+                    $orig[] = ['name' => Mime::safeFilename($p['name']), 'mime' => $p['mime'], 'data' => $p['data'], 'unconfirmed' => $unconfirmed];
                 }
                 $c['attachments'] = array_merge($orig, $c['attachments']);
                 Mime::checkBudget($c['attachments']);
             }
         }
         return $c;
+    }
+
+    /** The raw message for a compose array. Every e-mail written here passes through, so a text-only mailbox gets no HTML. */
+    private static function build(array $acc, array $c): string
+    {
+        if ($acc['plain_text']) {
+            $c = ['html' => null, 'inline' => []] + $c;
+        }
+        return Mime::withBcc(Mime::build($acc['email'], $acc['name'], $c), $c['bcc']);
     }
 
     /**
@@ -346,6 +359,7 @@ final class Outbox
             }
             $name = is_string($att['filename'] ?? null) && $att['filename'] !== '' ? $att['filename'] : null;
             $mime = null;
+            $unconfirmed = false; // a file taken from an e-mail that has its attachments closed is passed on unread
             if (isset($att['content_base64'])) {
                 $data = base64_decode(preg_replace('/\s+/', '', (string) $att['content_base64']) ?? '', true);
                 if ($data === false) {
@@ -359,6 +373,7 @@ final class Outbox
                 $folder = (string) ($att['folder'] ?? 'INBOX');
                 $m = $fetched[$src['email']][$folder][(int) $att['uid']] ??= $im->fetch($folder, (int) $att['uid']);
                 $p = $im->partOf($folder, $m, (string) $att['section'], Mime::MAX_ATTACHMENT_BYTES);
+                $unconfirmed = $this->mail->attachmentsClosed($src, $folder, $m) !== null;
                 $data = $p['data'];
                 $name ??= $p['name'];
                 $mime = $p['mime'];
@@ -379,7 +394,7 @@ final class Outbox
             if (str_starts_with($mime, 'text/') && !str_contains($mime, ';') && mb_check_encoding($data, 'UTF-8')) {
                 $mime .= '; charset=UTF-8';
             }
-            $out[] = ['name' => $name, 'mime' => $mime, 'data' => $data];
+            $out[] = ['name' => $name, 'mime' => $mime, 'data' => $data, 'unconfirmed' => $unconfirmed];
         }
         Mime::checkBudget($out);
         return $out;

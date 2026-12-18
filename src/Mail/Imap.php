@@ -159,6 +159,12 @@ final class Imap
         return !in_array('\\noselect', array_map('strtolower', $f['flags']), true);
     }
 
+    /** The folders that hold what the mailbox wrote itself: Sent and Drafts, lower case. @return list<string> */
+    public function ownFolders(): array
+    {
+        return array_map('strtolower', array_values(array_filter([$this->specialFolder('sent'), $this->specialFolder('drafts')])));
+    }
+
     /** Configured name, else SPECIAL-USE flag, else a known common name. Alias lookup requires a unique match. */
     public function specialFolder(string $kind, bool $unique = false): ?string
     {

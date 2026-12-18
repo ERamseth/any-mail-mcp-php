@@ -19,6 +19,11 @@ final class Mime
 {
     public const MAX_ATTACHMENTS = 20;
     public const MAX_ATTACHMENT_BYTES = 15_000_000;
+    /**
+     * Header of an e-mail that carries files the AI passed on without being allowed to open them. With it the files stay
+     * closed in the copy too – in Drafts, in Sent and where the e-mail arrives (see MailService::attachmentsClosed()).
+     */
+    public const UNCONFIRMED = 'X-Unconfirmed-Attachments';
 
     public static function build(string $fromEmail, string $fromName, array $c): string
     {
@@ -52,6 +57,9 @@ final class Mime
             'Message-ID: ' . self::messageId($fromEmail),
             'MIME-Version: 1.0',
         );
+        if (self::unconfirmed($c)) {
+            $headers[] = self::UNCONFIRMED . ': yes'; // goes out with the e-mail, so the files stay closed wherever it arrives
+        }
 
         $part = self::textPart('plain', $body);
         if ($html !== null) {
@@ -94,8 +102,7 @@ final class Mime
     public static function withoutBcc(string $raw): string
     {
         [$head, $body] = array_pad(preg_split('/\r?\n\r?\n/', $raw, 2) ?: [], 2, '');
-        $lines = preg_split('/\r?\n(?![ \t])/', $head) ?: [];
-        $lines = array_filter($lines, fn ($l) => !preg_match('/^bcc\s*:/i', $l));
+        $lines = array_filter(self::headerLines($head), fn ($l) => !preg_match('/^bcc\s*:/i', $l));
         return implode("\r\n", $lines) . "\r\n\r\n" . $body;
     }
 
@@ -300,6 +307,27 @@ final class Mime
     {
         preg_match_all('/<[^<>\s\x00-\x1f\x7f]+@[^<>\s\x00-\x1f\x7f]+>/', (string) $value, $m);
         return array_values(array_unique($m[0]));
+    }
+
+    /**
+     * Whether a compose array carries a file that was closed for the AI where it was taken from
+     * (attachments marked 'unconfirmed', see MailService::attachmentsClosed()).
+     */
+    public static function unconfirmed(array $c): bool
+    {
+        return in_array(true, array_column($c['attachments'] ?? [], 'unconfirmed'), true);
+    }
+
+    /** The header fields of a raw header block, each with its continuation lines. @return list<string> */
+    public static function headerLines(string $head): array
+    {
+        return preg_split('/\r?\n(?![ \t])/', $head) ?: [];
+    }
+
+    /** A link address without what readers leave out when they write it: scheme, www and a slash at the end. */
+    public static function bareLink(string $url): string
+    {
+        return rtrim((string) preg_replace('~^(https?://(www\.)?|mailto:|tel:)~i', '', $url), '/');
     }
 
     /** Unfolded header map (lower-case names, first occurrence) from a raw header block. */

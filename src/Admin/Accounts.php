@@ -152,9 +152,7 @@ final class Accounts
     {
         $acc = $this->fromPost($this->draftFor($stored) ?? $stored);
         try {
-            $im = new Imap(Account::withSecrets($stored, $this->crypto));
-            $found = SenderCheck::detect($im);
-            unset($im);
+            $found = SenderCheck::detect(new Imap(Account::withSecrets($stored, $this->crypto)));
             if ($found !== null) {
                 $acc['safety']['auth_server'] = $found['server'];
                 $notice = ['ok', '"' . $found['server'] . '" stands in the sender check of ' . $found['count'] . ' of the newest ' . $found['of']

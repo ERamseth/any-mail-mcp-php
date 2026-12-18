@@ -86,7 +86,7 @@ final class Signature
         $html = preg_replace_callback('~<a\b[^>]*\bhref\s*=\s*(["\'])(.*?)\1[^>]*>(.*?)</a>~is', function (array $m): string {
             $url = html_entity_decode($m[2], ENT_QUOTES | ENT_HTML5, 'UTF-8');
             $label = trim(html_entity_decode(strip_tags($m[3]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-            $bare = rtrim((string) preg_replace('~^(https?://(www\.)?|mailto:|tel:)~i', '', $url), '/');
+            $bare = Mime::bareLink($url);
             $squash = fn (string $s) => strtolower((string) preg_replace('/[\s\/]+/', '', $s));
             // Image-only links (a linked logo) and labels that already show the address stay as they are.
             if ($url === '' || $url[0] === '#' || $bare === '' || $label === '' || str_contains($squash($label), $squash($bare))) {
