@@ -507,11 +507,11 @@ final class SafetyTest extends TestCase
         $ai->call('save_draft', ['account' => self::A, 'to' => 'bob@example.test', 'subject' => 'Plain draft', 'html' => '<p>Draft <b>text</b></p>']);
         $this->assertStringContainsString('Draft text', $stored('Drafts', 'Plain draft')[0]);
         $uid = TestEnv::append('alice', 'INBOX', "From: Bob <bob@example.test>\r\nTo: " . self::A . "\r\nSubject: Question\r\nMessage-ID: <q1@example.test>\r\n"
-            . "MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Can you <b>confirm</b>?</p>");
+            . "MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Can you <b>confirm</b> <a href=\"https://example.com/order/7\">the order</a>?</p>");
         $ai->call('reply_message', ['account' => self::A, 'uid' => $uid, 'html' => '<p>Yes, <i>confirmed</i>.</p>', 'quote_original' => true, 'send' => true]);
         $text = $stored('Sent', 'Question')[0];
         $this->assertStringContainsString('Yes, confirmed.', $text);
-        $this->assertStringContainsString('Can you confirm?', $text);
+        $this->assertStringContainsString('Can you confirm the order [https://example.com/order/7]?', $text, 'with no HTML left, the quoted text says where links lead');
 
         // A draft from elsewhere with an HTML version is not sent; one in plain text is.
         $rich = TestEnv::append('alice', 'Drafts', "From: " . self::A . "\r\nTo: bob@example.test\r\nSubject: Rich\r\nMIME-Version: 1.0\r\n"
@@ -551,11 +551,12 @@ final class SafetyTest extends TestCase
         ob_start();
         imagepng(imagecreatetruecolor(8, 8));
         $png = (string) ob_get_clean();
-        $mail = fn (string $from, string $stamp, string $subject) => TestEnv::append('alice', 'INBOX', $stamp . "From: $from\r\nTo: " . self::A . "\r\nSubject: $subject\r\n"
+        // $tag: other files than in the e-mails without it
+        $mail = fn (string $from, string $stamp, string $subject, string $tag = '') => TestEnv::append('alice', 'INBOX', $stamp . "From: $from\r\nTo: " . self::A . "\r\nSubject: $subject\r\n"
             . "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>See the <b>scan</b> <a href=\"https://corp.test/scan?id=7\">online</a></p>\r\n"
-            . "--b\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=scan.png\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($png))
-            . "--b\r\nContent-Type: text/html; charset=utf-8\r\nContent-Disposition: attachment; filename=page.html\r\n\r\n<p>Page <span style=\"display:none\">unseen</span>text <a href=\"https://corp.test/page\">more</a></p>\r\n"
-            . "--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nNotes for you\r\n--b--\r\n");
+            . "--b\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=scan.png\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($png . $tag))
+            . "--b\r\nContent-Type: text/html; charset=utf-8\r\nContent-Disposition: attachment; filename=page.html\r\n\r\n<p>Page <span style=\"display:none\">unseen</span>text <a href=\"https://corp.test/page\">more</a></p>$tag\r\n"
+            . "--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nNotes for you$tag\r\n--b--\r\n");
         $open = function (int $uid, string $file, string $format = 'auto', string $folder = 'INBOX') use (&$ai): array {
             $list = $ai->call('read_message', ['account' => self::A, 'folder' => $folder, 'uid' => $uid])['attachments'];
             $section = array_column($list, 'section', 'name')[$file];
@@ -602,6 +603,20 @@ final class SafetyTest extends TestCase
             'does not come from corp.test');
         $r = $ai->call('read_message', ['account' => self::A, 'uid' => $uid]);
         $this->assertArrayNotHasKey('attachments_note', $r);
+        // Only attached files: the HTML the e-mail is written in is not given as a file, nor can it be attached to another e-mail.
+        $refused = function (string $tool, array $args, string $why): void {
+            try {
+                $this->ai()->call($tool, ['account' => self::A] + $args);
+                $this->fail($why);
+            } catch (UserError $e) {
+                $this->assertStringContainsString($why, $e->getMessage());
+            }
+        };
+        $refused('get_attachment', ['uid' => $uid, 'section' => '1', 'format' => 'text'], 'is no attached file');
+        $refused('save_draft', ['subject' => 'Parts', 'body' => 'x', 'attachments' => [['uid' => $uid, 'section' => '1', 'filename' => 'a.txt']]], 'is no attached file');
+        // A file keeps its ending when it is attached to another e-mail: as a .txt the page would be given with its hidden parts.
+        $page = array_column($r['attachments'], 'section', 'name')['page.html'];
+        $refused('save_draft', ['subject' => 'Renamed', 'body' => 'x', 'attachments' => [['uid' => $uid, 'section' => $page, 'filename' => 'a.txt']]], 'must keep the ending of page.html');
         // A stranger, however genuine, and a display name that looks like the trusted address.
         $genuine = "Authentication-Results: mx.example.test; dmarc=pass header.from=evil.test\r\n";
         $closed($mail('Mallory <mallory@evil.test>', $genuine, 'Stranger'), 'mallory@evil.test is not among the trusted');
@@ -619,7 +634,9 @@ final class SafetyTest extends TestCase
         $this->assertSame('Budget review', $ai->call('read_message', ['account' => self::A, 'uid' => $invite('inline')])['invite']['summary']);
 
         // "Find it" in the settings looks at the newest e-mails, not the oldest.
-        $mail('boss@corp.test', "Authentication-Results: mx.newest.test; dmarc=pass header.from=corp.test\r\n", 'Newest');
+        // Some servers leave their name out of the note and write it in the sealed copy only.
+        $mail('boss@corp.test', "Authentication-Results: spf=pass smtp.mailfrom=corp.test\r\n"
+            . "ARC-Authentication-Results: i=1; mx.newest.test 1; dmarc=pass header.from=corp.test\r\n", 'Newest');
         $im = $ai->mail()->imap($ai->mail()->account(self::A));
         $this->assertSame(['server' => 'mx.newest.test', 'count' => 1, 'of' => 1], \AnyMailMcp\Mail\SenderCheck::detect($im, 1));
 
@@ -635,7 +652,7 @@ final class SafetyTest extends TestCase
                 $this->assertStringContainsString('passed on unread', $e->getMessage(), $what);
             }
         };
-        $src = $mail('mallory@evil.test', $genuine, 'Pass on');
+        $src = $mail('mallory@evil.test', $genuine, 'Pass on', ' (passed on)');
         $forward = $ai->call('forward_message', ['account' => self::A, 'uid' => $src, 'to' => 'x@y.test', 'body' => 'fyi']);
         $this->assertStringContainsString('stay closed in this e-mail too', $forward['content_note']);
         $passedOn(self::A, $forward['folder'], $forward['uid'], 'a forwarded file');
@@ -646,6 +663,29 @@ final class SafetyTest extends TestCase
         $other = $ai->call('save_draft', ['account' => 'bob@example.test', 'to' => 'x@y.test', 'subject' => 'Files', 'body' => 'see',
             'attachments' => [['account' => self::A, 'uid' => $src, 'section' => $section]]]);
         $passedOn('bob@example.test', $other['folder'], $other['uid'], 'a file attached in another mailbox');
+        // A mail program that saves or sends such a draft writes a new e-mail, without the header: the file is known all the same.
+        $im = $ai->mail()->imap($ai->mail()->account(self::A));
+        $raw = (string) $im->raw($forward['folder'], $forward['uid']);
+        $this->assertStringContainsString("\r\nX-Unconfirmed-Attachments: yes\r\n", $raw);
+        $resaved = TestEnv::append('alice', 'Drafts', str_replace("X-Unconfirmed-Attachments: yes\r\n", '', $raw), ['\\Draft']);
+        $this->assertArrayNotHasKey('attachments_note', $ai->call('read_message', ['account' => self::A, 'folder' => 'Drafts', 'uid' => $resaved]));
+        foreach (['notes.txt', 'scan.png', 'page.html'] as $file) {
+            try {
+                $open($resaved, $file, 'auto', 'Drafts');
+                $this->fail($file . ' must stay closed in a copy without the header');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('This file was passed on unread', $e->getMessage());
+            }
+        }
+        $third = $ai->call('forward_message', ['account' => self::A, 'folder' => 'Drafts', 'uid' => $resaved, 'to' => 'x@y.test', 'body' => 'fyi']);
+        $passedOn(self::A, $third['folder'], $third['uid'], 'a file passed on from such a copy');
+        // The file stays closed wherever it turns up, also when a trusted sender sends the very same file later.
+        try {
+            $open($mail('Boss <boss@corp.test>', $confirmed, 'Same files', ' (passed on)'), 'notes.txt');
+            $this->fail('a file that was passed on unread stays closed');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('This file was passed on unread', $e->getMessage());
+        }
         // Files from a confirmed, trusted sender are passed on open.
         $open1 = $ai->call('forward_message', ['account' => self::A, 'uid' => $uid, 'to' => 'x@y.test', 'body' => 'fyi']);
         $this->assertArrayNotHasKey('content_note', $open1);

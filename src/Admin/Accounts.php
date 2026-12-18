@@ -291,7 +291,8 @@ final class Accounts
             'acc' => $acc, 'isNew' => $isNew, 'notice' => $notice, 'languages' => I18n::LANGUAGES,
             'hints' => $hints, 'failed' => $failed,
             'people' => array_map(fn ($u) => $u['name'] . ' (' . $u['login'] . ')', $this->ui->users->all()),
-            'access' => isset($_POST['access']) || ($this->ui->isPost() && $this->ui->post('action') === 'save') ? $this->postedAccess()
+            // With every box unticked nothing is posted: the form was still sent, by one of the buttons that keep what was entered.
+            'access' => isset($_POST['access']) || ($this->ui->isPost() && in_array($this->ui->post('action'), ['save', 'find_server'], true)) ? $this->postedAccess()
                 : ($isNew ? [$this->ui->userId()] : $this->ui->users->usersOf($acc['email'])),
             'activity' => $isNew ? [] : (new ActivityLog($this->ui->cfg->dataDir))->recent($acc['email'], false, 8),
             'action' => $this->ui->url('/admin/account' . ($isNew ? '' : '?email=' . rawurlencode($acc['email']))),

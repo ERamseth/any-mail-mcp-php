@@ -15,10 +15,15 @@ use Throwable;
  * This relies on the mail server writing its note on every e-mail from outside and removing forged notes under its
  * own name, as the standard asks. Notes are read from the top, where the last server put them: for each kind of
  * check, the topmost one decides.
+ *
+ * Some servers leave their name out there and write it only in the sealed copy of the note (ARC-Authentication-Results).
+ * Sealed copies are passed on by every server as they are, so one further down may be the sender's own: a sealed copy
+ * counts only when the server wrote no note of its own, and then only the topmost of all sealed copies.
  */
 final class SenderCheck
 {
     private const HEADERS = ['authentication-results', 'arc-authentication-results'];
+    private const QUOTED = '"(?:[^"\\\\]|\\\\.)*"';
 
     /**
      * Why the sender is not confirmed, or null if the mail server confirmed that the e-mail comes from $from's domain.
@@ -31,24 +36,33 @@ final class SenderCheck
         if ($server === '') {
             return 'no mail server name is set for the sender check of this mailbox';
         }
+        $notes = self::notes($head);
+        $mine = fn (array $note) => self::isServer($note['server'], $server);
+        $used = array_values(array_filter($notes, fn ($n) => !$n['sealed'] && $mine($n)));
+        if ($used === []) {
+            $sealed = array_values(array_filter($notes, fn ($n) => $n['sealed']))[0] ?? null;
+            $used = $sealed !== null && $mine($sealed) ? [$sealed] : [];
+        }
+        if ($used === []) {
+            return 'the mail server put no sender check on this e-mail';
+        }
         $domain = Mime::domain($from);
         $first = []; // kind of check => results in the topmost note that has it
-        foreach (self::notes($head) as $note) {
-            if (self::isServer($note['server'], $server)) {
-                $first += $note['results'];
+        foreach ($used as $note) {
+            if ($note['unclear']) {
+                return 'the sender check that the mail server put on this e-mail cannot be read for certain';
             }
-        }
-        if ($first === []) {
-            return 'the mail server put no sender check on this e-mail';
+            $first += $note['results'];
         }
         $aligned = fn (string $d) => str_contains($d, '.') && ($d === $domain || str_ends_with($domain, '.' . $d));
         $part = fn (string $address) => str_contains($address, '@') ? Mime::domain($address) : $address;
-        foreach ($first['dmarc'] ?? [] as $r) {
-            if ($r['result'] === 'fail') {
-                return 'the mail server found that this e-mail does not come from ' . $domain;
-            }
-            if ($r['result'] === 'pass' && ($r['header.from'] ?? $domain) === $domain) {
-                return null;
+        $dmarc = $first['dmarc'] ?? [];
+        if (in_array('fail', array_column($dmarc, 'result'), true)) {
+            return 'the mail server found that this e-mail does not come from ' . $domain;
+        }
+        foreach ($dmarc as $r) {
+            if ($r['result'] === 'pass' && ($r['header.from'] ?? '') === $domain) {
+                return null; // the server must name the domain it checked: it may read a crooked From line differently than from()
             }
         }
         foreach ($first['dkim'] ?? [] as $r) {
@@ -61,7 +75,9 @@ final class SenderCheck
                 return null;
             }
         }
-        foreach ($first['auth'] ?? [] as $r) {
+        // Only in the topmost note: a server writes this one alone, for e-mail handed in by its own users, so
+        // on e-mail from outside a note with it further down would be the sender's.
+        foreach ($used[0]['results']['auth'] ?? [] as $r) {
             if ($r['result'] === 'pass' && ($r['smtp.auth'] ?? '') === $from) {
                 return null; // signed in at the mail server as this address
             }
@@ -85,7 +101,7 @@ final class SenderCheck
     }
 
     /**
-     * The mail server name that most of the newest e-mails in the inbox carry in their topmost note.
+     * The mail server name that most of the newest e-mails in the inbox carry in their topmost note with a name.
      * @return ?array{server: string, count: int, of: int}
      */
     public static function detect(Imap $im, int $sample = 30): ?array
@@ -93,8 +109,8 @@ final class SenderCheck
         $uids = array_slice($im->search('INBOX', []), 0, $sample); // newest first
         $seen = [];
         foreach ($im->fetchMany('INBOX', $uids, false) as $m) {
-            $server = self::notes($m->head())[0]['server'] ?? '';
-            if ($server !== '') {
+            $server = array_values(array_filter(array_column(self::notes($m->head()), 'server')))[0] ?? null;
+            if ($server !== null) {
                 $seen[$server] = ($seen[$server] ?? 0) + 1;
             }
         }
@@ -104,34 +120,42 @@ final class SenderCheck
 
     /**
      * The notes of all servers on an e-mail, topmost first.
-     * @return list<array{server: string, results: array<string, list<array<string, string>>>}> results: kind of check (dkim, spf,
+     * @return list<array{server: string, sealed: bool, unclear: bool, results: array<string, list<array<string, string>>>}>
+     *         server: '' if the note names none; sealed: an ARC copy; unclear: see below; results: kind of check (dkim, spf,
      *         dmarc ...) => each outcome as [result => pass|fail|..., "header.d" => ..., ...], all lower case
      */
     public static function notes(string $head): array
     {
         $out = [];
         foreach (self::fields($head, self::HEADERS) as [$name, $value]) {
-            // Comments, also nested ones. One pass each, as the sender writes such headers too, as long as they like.
-            $value = preg_replace('/\((?:[^()\\\\]++|\\\\.|(?R))*+\)/s', ' ', $value) ?? '';
-            if ($name === 'arc-authentication-results') {
+            // A server repeats text of the sender in its comments (the address it checked, say), so that text must not
+            // be able to end a comment and go on as a result: quoted text in a comment belongs to it, brackets and all.
+            // One pass, as senders write such headers too, as long as they like.
+            $value = preg_replace('/' . self::QUOTED . '(*SKIP)(*F)|\((?:[^()\\\\"]++|\\\\.|' . self::QUOTED . '|(?R))*+\)/s', ' ', $value) ?? '(';
+            $sealed = $name === 'arc-authentication-results';
+            if ($sealed) {
                 $value = preg_replace('/^\s*i\s*=\s*\d+\s*;/', '', $value) ?? '';
             }
-            $parts = preg_split('/"[^"]*"(*SKIP)(*F)|;/', $value) ?: []; // at each ; outside of quotes
+            $parts = preg_split('/' . self::QUOTED . '(*SKIP)(*F)|;/', $value) ?: []; // at each ; outside of quotes
             // "name [version]" comes first; a server that leaves its name out has none that could be trusted
-            $server = str_contains($parts[0] ?? '', '=') ? '' : strtolower(trim((string) strtok(trim(array_shift($parts) ?? ''), " \t"), '"'));
+            $server = preg_match('/^\s*("?)([a-z0-9._-]+)\1(?:\s+\d+)?\s*$/iD', $parts[0] ?? '', $m) ? strtolower($m[2]) : '';
             $results = [];
             foreach ($parts as $part) {
-                if (!preg_match('~^\s*([a-z][a-z0-9-]*)(?:\s*/\s*\d+)?\s*=\s*([a-z]+)~i', $part, $m)) {
+                // "kind=result", then properties, each a word of its own
+                if (!preg_match('~^\s*([a-z][a-z0-9-]*)(?:\s*/\s*\d+)?\s*=\s*([a-z]+)(?=\s|$)(.*)$~isD', $part, $m)) {
                     continue;
                 }
-                preg_match_all('/\b([a-z]+\.[a-z0-9_-]+)\s*=\s*("(?:[^"\\\\]|\\\\.)*"|[^\s;]+)/i', $part, $props, PREG_SET_ORDER);
+                preg_match_all('/(?<=\s)([a-z]+\.[a-z0-9_-]+)=((?:' . self::QUOTED . '|[^\s"])*+)(?=\s|$)/i', $m[3], $props, PREG_SET_ORDER);
                 $r = ['result' => strtolower($m[2])];
                 foreach ($props as $p) {
-                    $r[strtolower($p[1])] ??= strtolower(trim($p[2], '"'));
+                    // In full, up to the next space: of "x@trusted.org"@evil.test the domain is the last one.
+                    $whole = preg_match('/^' . self::QUOTED . '$/D', $p[2]) ? stripslashes(substr($p[2], 1, -1)) : $p[2];
+                    $r[strtolower($p[1])] ??= strtolower(trim($whole, '<>'));
                 }
                 $results[strtolower($m[1])][] = $r;
             }
-            $out[] = ['server' => $server, 'results' => $results];
+            // A bracket that is left over is a comment that did not end where the server meant it to.
+            $out[] = ['server' => $server, 'sealed' => $sealed, 'unclear' => strpbrk((string) preg_replace('/' . self::QUOTED . '/', '', $value), '()') !== false, 'results' => $results];
         }
         return $out;
     }

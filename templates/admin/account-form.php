@@ -26,6 +26,8 @@ IMAP is for reading, SMTP for sending.</p>
 <?php endif ?>
 <form method="post" action="<?= $e($action) ?>">
   <?= $ui->csrf() ?>
+  <?php // The Enter key presses the first button of a form: that has to be saving, not a button further up the page. ?>
+  <button name="action" value="save" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden">Test and save</button>
   <div class="grid">
     <div><label for="name">Name shown to recipients</label><input id="name" name="name" value="<?= $e($acc['name']) ?>"></div>
     <div><label for="lang">Language</label><select id="lang" name="language">

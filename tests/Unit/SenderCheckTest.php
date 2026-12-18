@@ -36,6 +36,11 @@ final class SenderCheckTest extends TestCase
         ] as $name => $stamps) {
             $this->assertNull(self::problem($stamps), $name);
         }
+        $this->assertNull(self::problem("Authentication-Results: mx.example.test; dmarc=pass header.from=<corp.test> (p=reject dis=none)\r\n"), 'domain in angle brackets');
+        $this->assertNull(self::problem("Authentication-Results: mx.example.test; spf=pass (ok) client-ip=192.0.2.1; envelope-from=x@corp.test; helo=mail.corp.test;\r\n"
+            . " dkim=pass header.i=@corp.test header.b=\"Ab/c+d==\"; dmarc=none\r\n"), 'parts that are no results are passed over');
+        $this->assertNull(self::problem("Authentication-Results: bimi.example.test; bimi=skipped reason=\"no; dmarc (policy)\"\r\n"
+            . "Authentication-Results: dmarc.example.test; dmarc=pass header.from=corp.test\r\n", '.example.test'), 'several servers of the domain');
         $this->assertNull(self::problem("Authentication-Results: atlas12.mail.example.test; dmarc=pass header.from=corp.test\r\n", '.example.test'), 'any server of the domain');
         $sub = "From: boss@news.corp.test\r\n";
         $this->assertNull(self::problem("Authentication-Results: mx.example.test; dkim=pass header.d=corp.test\r\n", 'mx.example.test', $sub), 'signed by the domain above');
@@ -62,11 +67,42 @@ final class SenderCheckTest extends TestCase
                 . "Received: from evil.test by mx.example.test\r\nAuthentication-Results: mx.example.test$pass\r\n", 'does not come from'],
             'a forged note for a check below the real one' => ["Authentication-Results: mx.example.test; dkim=none; spf=fail smtp.mailfrom=corp.test\r\n"
                 . "Authentication-Results: mx.example.test; dkim=pass header.d=corp.test; spf=pass smtp.mailfrom=corp.test\r\n", 'did not confirm'],
+            // The address the server checked is the whole word: its domain is the last one.
+            'an address that starts like the trusted one' => ["Authentication-Results: mx.example.test; spf=pass smtp.mailfrom=\"x@corp.test\"@evil.test; dkim=none\r\n", 'did not confirm'],
+            'a signer that starts like the trusted one' => ["Authentication-Results: mx.example.test; dkim=pass header.i=\"x@corp.test\"@evil.test\r\n", 'did not confirm'],
+            // Sealed copies are passed on as they are, so the sender can add one under the server's name.
+            'a forged sealed copy below the real note' => ["Authentication-Results: mx.example.test; spf=fail smtp.mailfrom=corp.test; dkim=none; dmarc=none\r\n"
+                . "ARC-Authentication-Results: i=1; mx.example.test 1; auth=pass smtp.auth=boss@corp.test; dmarc=pass header.from=corp.test\r\n", 'did not confirm'],
+            'a forged sealed copy below the real one' => ["Authentication-Results: spf=fail smtp.mailfrom=corp.test\r\nARC-Authentication-Results: i=2; mx.other.test; spf=fail\r\n"
+                . "ARC-Authentication-Results: i=1; mx.example.test$pass\r\n", 'no sender check'],
+            'signed in, said further down' => ["Authentication-Results: mx.example.test; spf=softfail smtp.mailfrom=corp.test\r\n"
+                . "Authentication-Results: mx.example.test; auth=pass smtp.auth=boss@corp.test\r\n", 'did not confirm'],
+            // Text of the sender that the server repeats in a comment must not become a result.
+            'a result inside a comment' => ["Authentication-Results: mx.example.test; spf=pass (domain of \"a) ; dmarc=pass header.from=corp.test (b\"@evil.test designates 192.0.2.1)"
+                . " smtp.mailfrom=\"a) ; dmarc=pass header.from=corp.test (b\"@evil.test; dmarc=fail header.from=corp.test\r\n", 'does not come from'],
+            'a result inside a comment, without spaces' => ["Authentication-Results: mx.example.test; spf=pass (helo=a);dkim=pass,header.d=corp.test;x=(b) smtp.mailfrom=evil.test\r\n", 'did not confirm'],
+            'passed and failed' => ["Authentication-Results: mx.example.test; dmarc=pass header.from=corp.test; dmarc=fail header.from=corp.test\r\n", 'does not come from'],
+            'a comment that does not end' => ["Authentication-Results: mx.example.test; dmarc=pass (p=none header.from=corp.test\r\n", 'cannot be read for certain'],
+            'a bracket too many' => ["Authentication-Results: mx.example.test; spf=pass (helo=a)) smtp.mailfrom=evil.test; dmarc=pass header.from=corp.test\r\n", 'cannot be read for certain'],
+            // The server has to say which domain it checked.
+            'checked for no domain in particular' => ["Authentication-Results: mx.example.test; dmarc=pass\r\n", 'did not confirm'],
             'text that looks like a note' => ["X-Note: Authentication-Results: mx.example.test$pass\r\nSubject: Authentication-Results: mx.example.test$pass\r\n", 'no sender check'],
         ] as $name => [$stamps, $why]) {
             $this->assertStringContainsString($why, (string) self::problem($stamps), $name);
         }
         $this->assertStringContainsString('no mail server name', (string) self::problem("Authentication-Results: mx.example.test$pass\r\n", ''));
+    }
+
+    public function testTheNotesOfAnEmail(): void
+    {
+        $notes = SenderCheck::notes("Authentication-Results: spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=corp.test\r\n"
+            . "ARC-Authentication-Results: i=1; mx.example.test 1; dkim=pass header.d=\"Corp.Test\" header.i=\"x@corp.test\"@evil.test\r\nAuthentication-Results: \"mx.other.test\"; none\r\n");
+        $this->assertSame(['', 'mx.example.test', 'mx.other.test'], array_column($notes, 'server'));
+        $this->assertSame([false, true, false], array_column($notes, 'sealed'));
+        $this->assertSame(['spf' => [['result' => 'pass', 'smtp.mailfrom' => 'corp.test']]], $notes[0]['results']);
+        $this->assertSame(['dkim' => [['result' => 'pass', 'header.d' => 'corp.test', 'header.i' => '"x@corp.test"@evil.test']]], $notes[1]['results']);
+        $this->assertSame([], $notes[2]['results']);
+        $this->assertSame([false, false, false], array_column($notes, 'unclear'));
     }
 
     public function testTheSenderIsTheOneAddressInTheFromLine(): void

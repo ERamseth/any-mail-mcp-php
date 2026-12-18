@@ -228,7 +228,7 @@ final class Tools
         $permanent = !$move && $this->mail->deletesForGood($acc, $folder, ($args['permanent'] ?? false) === true);
         // Mail in Sent counts as "written to before" and drafts may be deleted when replaced or sent,
         // so moving other messages there would get around the recipient and delete rules.
-        $protected = $im->ownFolders();
+        $protected = array_map('strtolower', $im->ownFolders());
         // A folder named like Sent or Drafts may become that folder later, so it counts too.
         $intoProtected = $move && (in_array(strtolower((string) $args['target_folder']), $protected, true)
             || in_array(Imap::specialKindOf((string) $args['target_folder']), ['sent', 'drafts'], true));

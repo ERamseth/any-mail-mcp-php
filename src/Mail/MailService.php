@@ -6,6 +6,7 @@ namespace AnyMailMcp\Mail;
 use AnyMailMcp\Account;
 use AnyMailMcp\Config;
 use AnyMailMcp\Crypto;
+use AnyMailMcp\FileStore;
 use AnyMailMcp\UserError;
 use AnyMailMcp\Users;
 use DirectoryTree\ImapEngine\MessageInterface;
@@ -19,9 +20,12 @@ final class MailService
     public const MAX_GET_ATTACHMENT_BYTES = 25_000_000;
     /** Characters of a message body given to the AI at most. */
     private const MAX_BODY = 100_000;
+    /** Fingerprints kept of files that were passed on unread, see rememberPassedOn(). */
+    private const MAX_PASSED_ON = 20_000;
 
     /** @var array<string, Imap> */
     private array $imap = [];
+    private readonly FileStore $passedOn;
 
     /**
      * @param ?array $user the signed-in person (see Users): only their mailboxes are visible, and their
@@ -32,6 +36,7 @@ final class MailService
         private readonly Crypto $crypto,
         private readonly ?array $user = null,
     ) {
+        $this->passedOn = new FileStore($cfg->dataDir . '/passed-on.php');
     }
 
     /** @return array<string, array> the mailboxes this caller may use */
@@ -150,7 +155,7 @@ final class MailService
         if ($closed !== null) {
             $out['attachments_note'] = $closed . ' get_attachment will refuse them.';
         }
-        if ($inv = Invites::find($im, $folder, $m, $body, $closed === null)) {
+        if ($inv = Invites::find($this, $acc, $folder, $m, $body)) {
             $out['invite'] = Visible::cleanAll(Invite::public($inv), $hidden);
         }
         if ($hidden > 0) {
@@ -236,12 +241,53 @@ final class MailService
         $from = SenderCheck::from($head);
         $why = match (true) {
             $from === null => 'this e-mail has no single sender address',
-            $from === strtolower($acc['email']) && in_array(strtolower($folder), $this->imap($acc)->ownFolders(), true) => null,
+            // The folder by its exact name: on many servers "DRAFTS" is another folder than "Drafts".
+            $from === strtolower($acc['email']) && in_array($folder, $this->imap($acc)->ownFolders(), true) => null,
             !Account::trusts($acc, $from) => $from . ' is not among the trusted addresses and domains of this mailbox',
             default => SenderCheck::problem($head, $from, $acc['safety']['auth_server']),
         };
         return $why === null ? null
             : 'This mailbox opens attachments only from trusted senders that its mail server confirmed, and ' . $why . '.';
+    }
+
+    /**
+     * A file of an e-mail, to pass it on in another e-mail.
+     * @return array{name: string, mime: string, data: string, unconfirmed: bool} unconfirmed: the file is closed for the AI,
+     *         and stays so in the e-mail it is put into (see Mime::UNCONFIRMED and rememberPassedOn())
+     */
+    public function file(array $acc, string $folder, MessageInterface $m, string $section, int $maxBytes): array
+    {
+        $p = $this->imap($acc)->partOf($folder, $m, $section, $maxBytes, $acc['plain_text_reading']);
+        return $p + ['unconfirmed' => $this->attachmentsClosed($acc, $folder, $m) !== null || $this->passedOn($p['data'])];
+    }
+
+    /** Whether this is a file that was passed on unread before: then it stays closed wherever it turns up. */
+    public function passedOn(string $data): bool
+    {
+        return isset($this->passedOn->read()[hash('sha256', $data)]);
+    }
+
+    /**
+     * Remembers files that were passed on from an e-mail whose attachments are closed, by their fingerprint. The copy
+     * carries a header that keeps them closed (Mime::UNCONFIRMED), but a mail program that saves or sends the copy
+     * writes a new e-mail without it; the file itself is still the same.
+     * @param list<string> $files their content
+     */
+    public function rememberPassedOn(array $files): void
+    {
+        $files = array_filter($files, fn ($data) => $data !== ''); // nothing to read in an empty file
+        if ($files === []) {
+            return;
+        }
+        $this->passedOn->transaction(function (array &$known) use ($files): void {
+            foreach ($files as $data) {
+                $known[hash('sha256', $data)] = time();
+            }
+            if (count($known) > self::MAX_PASSED_ON) {
+                asort($known); // the oldest go first
+                $known = array_slice($known, -self::MAX_PASSED_ON, null, true);
+            }
+        });
     }
 
     /** @return array result; for images contains image_data/image_mime which the tool layer turns into image content */
@@ -256,8 +302,12 @@ final class MailService
         if (($closed = $this->attachmentsClosed($acc, $folder, $m)) !== null) {
             throw new UserError($closed . ' The user can open the file in their mail program.');
         }
-        $p = $im->partOf($folder, $m, $section, self::MAX_GET_ATTACHMENT_BYTES);
-        $p = $this->imap($acc)->part($folder, $uid, $section, self::MAX_GET_ATTACHMENT_BYTES);
+        // Text only: no parts of the e-mail's own text either, which would be its raw HTML.
+        $p = $im->partOf($folder, $m, $section, self::MAX_GET_ATTACHMENT_BYTES, $textOnly);
+        if ($this->passedOn($p['data'])) {
+            throw new UserError('This file was passed on unread from an e-mail whose sender was not confirmed, so it stays closed.'
+                . ' The user can open the file in their mail program.');
+        }
         $meta = ['account' => $acc['email'], 'folder' => $folder, 'uid' => $uid, 'section' => $section,
             'filename' => $p['name'], 'mime_type' => $p['mime'], 'size_bytes' => strlen($p['data'])];
         if ($format === 'base64') {

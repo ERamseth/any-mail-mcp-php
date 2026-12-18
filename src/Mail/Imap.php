@@ -159,10 +159,10 @@ final class Imap
         return !in_array('\\noselect', array_map('strtolower', $f['flags']), true);
     }
 
-    /** The folders that hold what the mailbox wrote itself: Sent and Drafts, lower case. @return list<string> */
+    /** The folders that hold what the mailbox wrote itself: Sent and Drafts, as the server names them. @return list<string> */
     public function ownFolders(): array
     {
-        return array_map('strtolower', array_values(array_filter([$this->specialFolder('sent'), $this->specialFolder('drafts')])));
+        return array_values(array_filter([$this->specialFolder('sent'), $this->specialFolder('drafts')]));
     }
 
     /** Configured name, else SPECIAL-USE flag, else a known common name. Alias lookup requires a unique match. */
@@ -400,7 +400,7 @@ final class Imap
         }
         $name = $p->filename() !== null ? Mime::decodeHeader($p->filename()) : '';
         $type = strtolower($p->contentType());
-        if ($name === '' && in_array($type, ['text/plain', 'text/html', 'text/calendar'], true)) {
+        if (self::isText($p)) {
             if ($type === 'text/calendar' && $out['calendar'] !== '') {
                 return $none;
             }
@@ -416,7 +416,7 @@ final class Imap
             }
             return [$type === 'text/html' ? 'html' : 'text' => $text] + $none;
         }
-        if ($name !== '' || $p->isAttachment()) {
+        if (self::isFile($p)) {
             $out['attachments'][] = [
                 'name' => $name !== '' ? Visible::cleanText($name)[0] : 'part-' . $p->partNumber(),
                 'section' => $p->partNumber(),
@@ -428,15 +428,24 @@ final class Imap
         return $none;
     }
 
-    /** @return array{name: string, mime: string, data: string} */
-    public function part(string $folder, int $uid, string $section, int $maxBytes): array
+    /** Whether a part is text of the e-mail itself: text without a file name. */
+    private static function isText(BodyStructurePart $p): bool
     {
-        self::assertSection($section);
-        return $this->partOf($folder, $this->fetch($folder, $uid), $section, $maxBytes);
+        return (string) $p->filename() === '' && in_array(strtolower($p->contentType()), ['text/plain', 'text/html', 'text/calendar'], true);
     }
 
-    /** Like part(), for a message already fetched (with its structure) from $folder. */
-    public function partOf(string $folder, MessageInterface $m, string $section, int $maxBytes): array
+    /** Whether a part is a file of the e-mail, as body() lists them. */
+    private static function isFile(BodyStructurePart $p): bool
+    {
+        return !self::isText($p) && ((string) $p->filename() !== '' || $p->isAttachment());
+    }
+
+    /**
+     * A part of a message that was fetched (with its structure) from $folder.
+     * @param bool $fileOnly refuse parts that are no file of the e-mail, such as its HTML text
+     * @return array{name: string, mime: string, data: string}
+     */
+    public function partOf(string $folder, MessageInterface $m, string $section, int $maxBytes, bool $fileOnly = false): array
     {
         self::assertSection($section);
         $uid = $m->uid();
@@ -449,6 +458,9 @@ final class Imap
         }
         if (!$p instanceof BodyStructurePart) {
             throw new UserError('MIME section ' . $section . ' not found in message ' . $uid);
+        }
+        if ($fileOnly && !self::isFile($p)) {
+            throw new UserError('MIME section ' . $section . ' of message ' . $uid . ' is no attached file');
         }
         if (self::decodedSize($p) > $maxBytes) {
             throw new UserError(sprintf('Attachment is %.1f MB; the limit here is %.1f MB', self::decodedSize($p) / 1e6, $maxBytes / 1e6));

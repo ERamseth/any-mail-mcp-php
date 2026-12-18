@@ -241,6 +241,15 @@ final class TeamFlowTest extends TestCase
         $this->assertStringContainsString('&quot;mx.example.test&quot; stands in the sender check of 2 of the newest 4 e-mails', $html);
         $this->assertStringContainsString('name="safety[auth_server]" value="mx.example.test"', $html);
         $this->assertStringContainsString('name="plain_text_reading" value="1" checked', $html, 'what was ticked is kept');
+        $this->assertLessThan(strpos($html, 'value="find_server"'), strpos($html, '<button name="action" value="save"'), 'the Enter key saves: that button comes first');
+        // Also what was unticked: with nobody ticked, nobody is ticked again.
+        $this->assertStringContainsString('" value="1" checked> ', $html, 'the people that were ticked');
+        $html = $this->http('POST', $page, ['action' => 'find_server', 'access' => null] + $form)[2];
+        $this->assertSame(0, preg_match('~name="access\[[a-z0-9]+\]" value="1" checked~', $html));
+        // The name is also found where the note itself has none and only its sealed copy names the server.
+        TestEnv::append('bob', 'INBOX', "Authentication-Results: spf=pass smtp.mailfrom=corp.test\r\nARC-Authentication-Results: i=1; mx.example.test 1; spf=pass\r\n"
+            . "From: boss@corp.test\r\nSubject: Sealed\r\n\r\nx");
+        $this->assertStringContainsString('3 of the newest 5 e-mails', $this->http('POST', $page, ['action' => 'find_server'] + $form)[2]);
         $this->assertSame(302, $this->http('POST', $page, ['plain_text_reading' => '1', 'safety' => ['auth_server' => 'MX.example.test'] + $form['safety']] + $form)[0]);
         $html = $this->http('GET', $page)[2];
         $this->assertStringContainsString('name="safety[auth_server]" value="mx.example.test"', $html);

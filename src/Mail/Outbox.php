@@ -64,7 +64,7 @@ final class Outbox
         if ($c['to'] === []) {
             throw new UserError('At least one recipient (to) is required');
         }
-        $msg = self::build($acc, $c);
+        $msg = $this->build($acc, $c);
         return $this->deliver($acc, $msg, array_merge($c['to'], $c['cc'], $c['bcc']))
             + ['attachments' => self::attachmentSummary($c['attachments'])] + self::note($c);
     }
@@ -95,7 +95,7 @@ final class Outbox
                 $problem = $e->getMessage();
             }
         }
-        $msg = self::build($acc, $c);
+        $msg = $this->build($acc, $c);
         $uid = $im->append($drafts, $msg, ['\\Draft', '\\Seen']);
         $out = ['saved_as_draft' => true, 'account' => $acc['email'], 'folder' => $drafts, 'uid' => $uid,
             'to' => $c['to'], 'subject' => $c['subject'], 'attachments' => self::attachmentSummary($c['attachments'])] + self::note($c);
@@ -235,7 +235,8 @@ final class Outbox
             if ($b['skipped'] > 0) {
                 $c['note'] = trim(($c['note'] ?? '') . ' ' . MailService::skippedNote($b['skipped']));
             }
-            $text = Visible::body($b['text'], $b['html'])['text']; // forward/quote what the reader saw, not hidden parts
+            // Forward/quote what the reader saw, not hidden parts. Without an HTML version, link addresses go into the text.
+            $text = Visible::body($b['text'], $b['html'], links: $acc['plain_text'])['text'];
             $head = I18n::t($lang, 'quote.header') . "\n" . I18n::t($lang, 'quote.from') . ': ' . Imap::fmt($m->from())
                 . "\n" . I18n::t($lang, 'quote.date') . ': ' . ($h['date'] ?? '') . "\n" . I18n::t($lang, 'quote.subject') . ': ' . $subject;
             $c['body'] = rtrim($c['body']) . "\n\n" . $head . "\n\n" . $text;
@@ -246,10 +247,9 @@ final class Outbox
             }
             if ($forward && ($args['include_attachments'] ?? true) !== false) {
                 $orig = [];
-                $unconfirmed = $b['attachments'] !== [] && $this->mail->attachmentsClosed($acc, $folder, $m) !== null;
                 foreach ($b['attachments'] as $meta) {
-                    $p = $im->partOf($folder, $m, $meta['section'], Mime::MAX_ATTACHMENT_BYTES);
-                    $orig[] = ['name' => Mime::safeFilename($p['name']), 'mime' => $p['mime'], 'data' => $p['data'], 'unconfirmed' => $unconfirmed];
+                    $p = $this->mail->file($acc, $folder, $m, $meta['section'], Mime::MAX_ATTACHMENT_BYTES);
+                    $orig[] = ['name' => Mime::safeFilename($p['name'])] + $p;
                 }
                 $c['attachments'] = array_merge($orig, $c['attachments']);
                 Mime::checkBudget($c['attachments']);
@@ -258,12 +258,16 @@ final class Outbox
         return $c;
     }
 
-    /** The raw message for a compose array. Every e-mail written here passes through, so a text-only mailbox gets no HTML. */
-    private static function build(array $acc, array $c): string
+    /**
+     * The raw message for a compose array. Every e-mail written here passes through, so a text-only mailbox gets no HTML,
+     * and files that are passed on unread are remembered (see MailService::rememberPassedOn()).
+     */
+    private function build(array $acc, array $c): string
     {
         if ($acc['plain_text']) {
             $c = ['html' => null, 'inline' => []] + $c;
         }
+        $this->mail->rememberPassedOn(array_column(array_filter($c['attachments'], fn ($a) => $a['unconfirmed'] ?? false), 'data'));
         return Mime::withBcc(Mime::build($acc['email'], $acc['name'], $c), $c['bcc']);
     }
 
@@ -372,8 +376,13 @@ final class Outbox
                 $im = $this->mail->imap($src);
                 $folder = (string) ($att['folder'] ?? 'INBOX');
                 $m = $fetched[$src['email']][$folder][(int) $att['uid']] ??= $im->fetch($folder, (int) $att['uid']);
-                $p = $im->partOf($folder, $m, (string) $att['section'], Mime::MAX_ATTACHMENT_BYTES);
-                $unconfirmed = $this->mail->attachmentsClosed($src, $folder, $m) !== null;
+                $p = $this->mail->file($src, $folder, $m, (string) $att['section'], Mime::MAX_ATTACHMENT_BYTES);
+                $ending = fn (string $file) => strtolower(pathinfo($file, PATHINFO_EXTENSION));
+                if ($src['plain_text_reading'] && $name !== null && $ending($name) !== $ending($p['name'])) {
+                    // The ending decides how a file is read: an HTML page named .txt would be given with its hidden parts.
+                    throw new UserError($label . '.filename must keep the ending of ' . $p['name'] . ' in this mailbox');
+                }
+                $unconfirmed = $p['unconfirmed'];
                 $data = $p['data'];
                 $name ??= $p['name'];
                 $mime = $p['mime'];

@@ -151,11 +151,17 @@ final class Visible
     {
         $same = fn (string $s) => strtolower(Mime::bareLink((string) preg_replace('/\s+/', '', $s)));
         foreach (iterator_to_array($xp->query('//a[@href]') ?: []) as $a) {
-            // As a mail program reads it: line breaks and tabs do not count, spaces are part of the address.
-            $url = str_replace(' ', '%20', (string) preg_replace('/[\x00-\x1f]+/', '', trim($a->getAttribute('href'))));
-            if ($url === '' || $url[0] === '#' || $same($url) === $same($a->textContent) || !self::attached($a)) {
+            // As a mail program reads it: line breaks and tabs do not count.
+            $href = (string) preg_replace('/[\x00-\x1f]+/', '', trim($a->getAttribute('href')));
+            // Only for a link the reader sees: one that shows no text (any more, hidden parts are gone by now) would
+            // bring its address to the AI alone, and an address can be written to read like a sentence.
+            $shown = preg_match('/[^\s\x{00A0}]/u', self::cleanText($a->textContent)[0]) === 1;
+            if ($href === '' || $href[0] === '#' || !$shown || !self::attached($a) || $same($href) === $same($a->textContent)) {
                 continue; // nothing to add: a jump inside the e-mail, or the text is the address
             }
+            // As an address and nothing else: spaces of any kind, brackets and whatever else is no character of an
+            // address are encoded, so that it neither reads as text nor ends the bracket early.
+            $url = (string) preg_replace_callback('/[^A-Za-z0-9\-._~:\/?#@!$&\'()*+,;=%]/', fn (array $m) => rawurlencode($m[0]), $href);
             $url = mb_strlen($url) > self::MAX_LINK ? mb_substr($url, 0, self::MAX_LINK) . '…' : $url;
             $a->parentNode?->insertBefore($doc->createTextNode(' [' . $url . ']'), $a->nextSibling);
         }
