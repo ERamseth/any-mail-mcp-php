@@ -8,7 +8,6 @@ use AnyMailMcp\Mail\BodyText;
 use AnyMailMcp\Mail\Imap;
 use AnyMailMcp\Mail\ImapConnection;
 use AnyMailMcp\Mail\Mime;
-use AnyMailMcp\Mail\PublicProviders;
 use AnyMailMcp\Mail\SendGuard;
 use AnyMailMcp\Mail\Smtp;
 use AnyMailMcp\Mail\Unseen;
@@ -89,14 +88,8 @@ final class ReadingTest extends TestCase
         $this->assertStringContainsString('13 more characters', implode(' ', $s['warnings']));
     }
 
-    public function testCountryDomainsOfPublicProvidersAreNoColleagues(): void
+    public function testProvidersAreKnownByTheirCountryDomains(): void
     {
-        foreach (['gmail.com', 'yahoo.de', 'yahoo.co.uk', 'hotmail.de', 'hotmail.co.uk', 'outlook.de', 'live.de', 'gmx.fr', 'web.de', 'me.com'] as $d) {
-            $this->assertTrue(PublicProviders::has($d), $d);
-        }
-        foreach (['example.com', 'yahoo-consulting.de', 'mygmx.de', 'outlook.example.com', 'deliver.com'] as $d) {
-            $this->assertFalse(PublicProviders::has($d), $d);
-        }
         $this->assertSame('Outlook.com / Microsoft 365', ProviderHints::for('a@outlook.de')[0]['provider']);
         $this->assertSame('Yahoo / AOL', ProviderHints::for('a@yahoo.co.uk')[0]['provider']);
         $this->assertSame([], ProviderHints::for('a@example.com', 'imap.example.com'));

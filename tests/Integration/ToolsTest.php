@@ -425,7 +425,9 @@ final class ToolsTest extends TestCase
     {
         $tools = Tools::create($cfg = \AnyMailMcp\Config::load(dirname(__DIR__, 2)), new Crypto($cfg->dataDir), 'https://mail.example.test');
         $acc = ['signature' => ['text' => 'Alice', 'html' => null, 'variants' => [], 'images' => [], 'images_mode' => 'link']] + $tools->mail()->account(self::A);
-        $c = $tools->outbox()->compose($acc, ['to' => self::B, 'subject' => 's', 'html' => '<p>The offer</p>']);
+        $c = $tools->outbox()->compose($acc, ['to' => self::B, 'subject' => 's', 'html' => '<p>The offer</p>', 'signature' => true]);
         $this->assertSame("The offer\n\n-- \nAlice", $c['body']);
+        // The signature is only added when asked for.
+        $this->assertSame('The offer', $tools->outbox()->compose($acc, ['to' => self::B, 'subject' => 's', 'html' => '<p>The offer</p>'])['body']);
     }
 }

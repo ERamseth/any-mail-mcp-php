@@ -32,7 +32,7 @@ $q = fn (string $email) => rawurlencode($email);
   <p>Your connector URL – this is all Claude or ChatGPT needs. When it asks you to sign in, use <b>your</b> e-mail and password.
     One connection gives access to all your mailboxes below.</p>
   <code class="big"><?= $e($mcpUrl) ?></code>
-  <?= $view('partials/connect-steps', ['base' => $ui->base]) ?>
+  <?= $view('partials/connect-steps', ['base' => $ui->base, 'hosts' => $ui->cfg->redirectHosts()]) ?>
 <?php endif ?>
 
 <?php if ($accounts !== []): ?>
@@ -78,7 +78,7 @@ $q = fn (string $email) => rawurlencode($email);
 <h2>Connector URL</h2>
 <p class="muted">The same URL for everyone; each person signs in with their own login.</p>
 <code class="big"><?= $e($mcpUrl) ?></code>
-<details><summary>How to connect another app or device</summary><?= $view('partials/connect-steps', ['base' => $ui->base]) ?></details>
+<details><summary>How to connect another app or device</summary><?= $view('partials/connect-steps', ['base' => $ui->base, 'hosts' => $ui->cfg->redirectHosts()]) ?></details>
 <?php endif ?>
 <?php endif ?>
 <?= $view('partials/help-card', ['base' => $ui->base, 'context' => 'Questions about connecting Claude or about what it can do with your mail?']) ?>

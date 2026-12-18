@@ -14,7 +14,7 @@ Gmail and Outlook have ready-made AI connectors; self-hosted mailboxes don't. an
 
 ## What it does
 
-- Remote MCP server with OAuth 2.1 (dynamic client registration) – add it in claude.ai or ChatGPT by pasting one URL
+- Remote MCP server with OAuth 2.1 (dynamic client registration) – add it in claude.ai by pasting one URL; ChatGPT and Claude Code once an admin allows them
 - Any IMAP/SMTP mail server – built for self-hosted and web-hosting mail
 - Multiple mailboxes per installation (info@, support@, personal …), one connector URL for all, permissions and signature per mailbox
 - Admin area: mailbox status with unread counts, activity log of everything the AI did, visual signature editor with logo upload and rotating variants (one picked at random per e-mail)
@@ -54,7 +54,7 @@ PHP 8.2+ with `openssl`, `mbstring`, `json`, `sodium`, `iconv`; optional `curl`,
 
 With shell access you can also run `composer create-project --no-dev dave2sidefyn/any-mail-mcp-php mail-ai` and point the document root at the new folder.
 
-**Update:** download the new ZIP and extract it over the old one (replace existing files). Your settings live in a separate data folder (`<app>-data` next to the app) and stay untouched. Admins see a notice in the admin area when a new release is out (the installation asks GitHub for the latest release number once a day; switch it off in the Guide under *Updating*, or for a whole server with `ANY_MAIL_MCP_NO_UPDATE_CHECK=1`). To get an e-mail as well, watch this repository's releases.
+**Update:** download the new ZIP and extract it over the old one (replace existing files). Your settings live in a separate data folder (`<app>-data` next to the app) and stay untouched. Admins see a notice in the admin area when a new release is out (the installation asks GitHub for the latest release number of this repository once a day; switch it off in the Guide under *Updating*, or for a whole server with `ANY_MAIL_MCP_NO_UPDATE_CHECK=1`). To get an e-mail as well, watch this repository's releases.
 
 **ChatGPT says "Couldn't discover OAuth settings"?** Many hosters' firewalls (ModSecurity bot lists) block the user agent `aiohttp`, which ChatGPT uses only for its automatic setup. Open *Connections → Set it up by hand* in the admin area, paste ChatGPT's callback URL and copy the values into ChatGPT's *OAuth advanced settings* – the connector then works normally. Or ask your hoster to allow `aiohttp` for this (sub)domain.
 
@@ -72,7 +72,7 @@ With shell access an installation can also be configured from the command line: 
 
 ## Security
 
-- Apps connect with OAuth 2.1 (PKCE S256, rotating refresh tokens); only Claude, ChatGPT and localhost may register. Tokens are stored hashed.
+- Apps connect with OAuth 2.1 (PKCE S256, rotating refresh tokens); out of the box only Claude (claude.ai, claude.com) may register; an admin adds others, e.g. ChatGPT and apps on the same computer, with `php bin/amm set oauth_redirect_hosts '["claude.ai","claude.com","chatgpt.com","localhost","127.0.0.1"]'`. Tokens are stored hashed.
 - Each person signs in with their own login; Claude only ever sees that person's mailboxes. Removing a person or changing a password signs out all their apps.
 - Mail passwords are encrypted with libsodium; the key sits in its own file. Login passwords use `password_hash`.
 - Failed sign-ins are limited per address (5 / 15 min) and per login (20 / 15 min) – no global lock anyone could trigger.
@@ -80,10 +80,10 @@ With shell access an installation can also be configured from the command line: 
 - The data folder moves outside the web root by itself (`<app>-data` next to the app) whenever the hosting allows it; otherwise it stays protected by `.htaccess` and PHP guards, and admins see a hint.
 - The site address is pinned on the first admin sign-in, so links never depend on the request's Host header.
 - Protection against hidden instructions in e-mails (prompt injection), enforced by the server:
-  - **Approvals:** e-mails to recipients the mailbox never wrote to wait until a person clicks "Send" (per mailbox: new recipients / always / never; trusted addresses and domains). The approved e-mail is sent exactly as shown, and the page also lists what is sent along without being visible to the reader (link addresses, HTML comments and attributes, a differing plain-text version).
+  - **Approvals:** e-mails to recipients the mailbox never wrote to wait until a person clicks "Send" (per mailbox: new recipients / always / never; trusted addresses and domains – nobody is trusted unless listed, the mailbox's own domain included). The approved e-mail is sent exactly as shown, and the page also lists what is sent along without being visible to the reader (link addresses, HTML comments and attributes, a differing plain-text version).
   - **Limits:** more than N e-mails per hour, moving or deleting more than N messages per hour, and permanent deletion wait for approval. An approved move or deletion only runs if the messages are still the ones that were listed.
   - **Only what a reader sees:** HTML that is recognised as hidden (display:none, tiny text, text in the color of its background, off-screen), a differing plain-text version and invisible Unicode characters are removed before the AI reads an e-mail; the AI gets a warning when something was hidden. No filter finds every trick, so the approvals and limits do not depend on it.
-  - **Extra plain text protection** (optional, per mailbox), one switch for writing and reading:
+  - **Extra plain text protection** (on for a new mailbox, per mailbox), one switch for writing and reading:
     - *Writing:* e-mails and drafts written by the AI have no HTML version – no formatting, no pictures, the signature as text – so they carry nothing a reader would not see, and no HTML of an e-mail leaves the mailbox quoted in a reply or forward. A draft with an HTML version written elsewhere is not sent by the AI.
     - *Reading:* the AI gets e-mails and attachments as text – no raw HTML, no raw files; where a link leads is written behind its text (`our offer [https://example.com/offer]`). Attachments – PDF, Word, Excel, HTML, text files and pictures, attached or embedded – are only opened when the sender is a trusted address or domain of the mailbox and the mailbox's own mail server confirmed the sender in its `Authentication-Results` header (DMARC for the sender's domain, or DKIM/SPF aligned with it). This relies on the mail server checking incoming mail and removing forged headers under its own name. Only attached files are opened, not the parts an e-mail is written in. The AI can still forward or attach a closed file without opening it; the copy then carries the header `X-Unconfirmed-Attachments`, and its attachments stay closed to the AI as well – in Drafts, in Sent and in any other mailbox of this server. The server also remembers such a file by its fingerprint (`passed-on.php` in the data folder), so it stays closed when a mail program saves or sends the copy without that header.
   - **Marked content:** e-mail and attachment text reaches the AI between random markers that a sender cannot fake, labelled as data, not instructions.

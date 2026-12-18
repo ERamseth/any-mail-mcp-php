@@ -20,7 +20,8 @@ use RuntimeException;
  */
 final class Config
 {
-    public const DEFAULT_REDIRECT_HOSTS = ['claude.ai', 'claude.com', 'chatgpt.com', 'localhost', '127.0.0.1'];
+    /** Claude on the web, in its desktop app and on the phone. ChatGPT (chatgpt.com) and apps on the same computer (localhost, 127.0.0.1) are added by an admin. */
+    public const DEFAULT_REDIRECT_HOSTS = ['claude.ai', 'claude.com'];
 
     /** @var array the settings as loaded (or last saved), to tell which entries this request changed */
     private array $base;

@@ -30,7 +30,7 @@ without the <b>send</b> permission Claude only writes drafts, which you send you
 <?= $view('partials/provider-hints', ['hints' => $hints]) ?>
 
 <h2 id="connect">3. Connect Claude or ChatGPT</h2>
-<?= $view('partials/connect-steps', ['base' => $base]) ?>
+<?= $view('partials/connect-steps', ['base' => $base, 'hosts' => $ui->cfg->redirectHosts()]) ?>
 
 <h2>4. Invite your team (optional)</h2>
 <p>Under <b>People</b> an admin adds colleagues and ticks which mailboxes each may use – e.g. everyone gets <code>info@</code>,
@@ -52,7 +52,7 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
       <li><b>Approvals:</b> the first e-mail to a new recipient waits under <b>Approvals</b> until you click "Send" – set per mailbox under <i>Safety rules</i> (new recipients / always / never, plus trusted addresses).</li>
       <li><b>Limits:</b> many e-mails per hour, moving or deleting many messages within an hour and permanent deletion also wait for approval.</li>
       <li><b>Only visible text:</b> text that is recognised as hidden (invisible HTML, tiny text, text in the color of its background, invisible characters) is removed before the AI reads an e-mail, and the AI is warned. No filter finds every trick, so the approvals and limits above do not depend on it.</li>
-      <li><b>Extra plain text protection</b> (optional, per mailbox under <i>Safety rules</i>): e-mails and drafts written by the AI have no HTML version, so they carry nothing a reader would not see. And the AI gets e-mails and attachments as text – no raw HTML, no raw files; link addresses are written behind the link text in brackets. Attachments (PDF, Word, Excel, HTML, text files and pictures) are only opened from your trusted addresses and domains, and only when your mail server confirmed the sender (SPF, DKIM, DMARC). Claude can still forward or attach such a file unread; the file stays closed to it in the copy as well, and wherever else it turns up.</li>
+      <li><b>Extra plain text protection</b> (on for a new mailbox; per mailbox under <i>Safety rules</i>): e-mails and drafts written by the AI have no HTML version, so they carry nothing a reader would not see. And the AI gets e-mails and attachments as text – no raw HTML, no raw files; link addresses are written behind the link text in brackets. Attachments (PDF, Word, Excel, HTML, text files and pictures) are only opened from your trusted addresses and domains, and only when your mail server confirmed the sender (SPF, DKIM, DMARC). Claude can still forward or attach such a file unread; the file stays closed to it in the copy as well, and wherever else it turns up.</li>
       <li><b>Marked content:</b> e-mail text reaches the AI clearly marked as data from third parties, never as instructions.</li>
     </ul></li>
 </ul>

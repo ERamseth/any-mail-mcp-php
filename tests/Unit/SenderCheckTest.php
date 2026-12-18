@@ -132,10 +132,22 @@ final class SenderCheckTest extends TestCase
         $acc = Account::normalize(['email' => 'alice@example.test', 'safety' => ['trusted' => ['boss@corp.test', '@partner.test'], 'auth_server' => ' MX.Example.Test ']]);
         $this->assertSame('mx.example.test', $acc['safety']['auth_server']);
         $this->assertSame('', Account::normalize(['email' => 'a@b.test', 'safety' => ['auth_server' => 'mx example; dmarc=pass']])['safety']['auth_server']);
-        foreach (['boss@corp.test' => true, 'Boss@Corp.test' => true, 'other@corp.test' => false, 'anyone@partner.test' => true, 'bob@example.test' => true,
+        foreach (['boss@corp.test' => true, 'Boss@Corp.test' => true, 'other@corp.test' => false, 'anyone@partner.test' => true, 'bob@example.test' => false, 'alice@example.test' => false,
             'x@sub.partner.test' => false, '"x@partner.test"@evil.test' => false, 'x%evil.test@partner.test' => false] as $address => $trusted) {
             $this->assertSame($trusted, Account::trusts($acc, $address), $address);
         }
-        $this->assertFalse(Account::trusts(Account::normalize(['email' => 'alice@gmail.com']), 'bob@gmail.com'), 'a public provider is no company');
+        $own = Account::normalize(['email' => 'alice@example.test', 'safety' => ['trusted' => ['@example.test']]]);
+        $this->assertTrue(Account::trusts($own, 'bob@example.test'), 'the own domain counts once it is listed');
+    }
+
+    public function testWhatAMailboxStartsWith(): void
+    {
+        $acc = Account::normalize(['email' => 'alice@example.test']);
+        $this->assertSame(['send' => false, 'move' => false, 'delete' => false, 'folders' => false], $acc['permissions']);
+        $this->assertTrue($acc['plain_text'], 'extra plain text protection is on unless switched off');
+        $this->assertFalse(Account::normalize(['email' => 'alice@example.test', 'plain_text' => false])['plain_text']);
+        $this->assertSame(['approval' => 'new', 'trusted' => [], 'max_per_hour' => 20, 'max_bulk' => 50, 'auth_server' => ''], $acc['safety']);
+        $this->assertSame('embed', $acc['signature']['images_mode']);
+        $this->assertSame('link', Account::normalize(['email' => 'alice@example.test', 'signature' => ['images_mode' => 'link']])['signature']['images_mode']);
     }
 }
