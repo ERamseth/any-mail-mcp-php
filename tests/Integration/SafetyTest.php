@@ -476,7 +476,7 @@ final class SafetyTest extends TestCase
         $this->cfg->save();
         $ai = $this->ai();
         $this->assertSame([self::A => true, 'bob@example.test' => false],
-            array_column($ai->call('list_accounts', [])['accounts'], 'sends_plain_text_only', 'account'));
+            array_column($ai->call('list_accounts', [])['accounts'], 'plain_text_only', 'account'));
         $im = $ai->mail()->imap($ai->mail()->account(self::A));
         $stored = function (string $folder, string $subject) use ($im): array {
             $raw = (string) $im->raw($folder, TestEnv::waitFor($im, $folder, $subject)[0]);
@@ -539,7 +539,7 @@ final class SafetyTest extends TestCase
     {
         $settings = function (bool $on): void {
             $acc = $this->cfg->get('accounts');
-            $acc[self::A]['plain_text_reading'] = $on;
+            $acc[self::A]['plain_text'] = $on;
             $acc[self::A]['safety'] = ['approval' => 'never', 'trusted' => ['boss@corp.test'], 'auth_server' => 'mx.example.test'];
             $this->cfg->set('accounts', $acc);
             $this->cfg->save();
@@ -547,7 +547,7 @@ final class SafetyTest extends TestCase
         $settings(true);
         $ai = $this->ai();
         $this->assertSame([self::A => true, 'bob@example.test' => false],
-            array_column($ai->call('list_accounts', [])['accounts'], 'reads_plain_text_only', 'account'));
+            array_column($ai->call('list_accounts', [])['accounts'], 'plain_text_only', 'account'));
         ob_start();
         imagepng(imagecreatetruecolor(8, 8));
         $png = (string) ob_get_clean();

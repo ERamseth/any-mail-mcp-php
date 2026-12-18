@@ -214,7 +214,6 @@ final class Accounts
         $perm = is_array($_POST['permissions'] ?? null) ? $_POST['permissions'] : [];
         $acc['permissions'] = array_combine(Account::PERMISSIONS, array_map(fn ($x) => isset($perm[$x]), Account::PERMISSIONS));
         $acc['plain_text'] = $this->ui->post('plain_text') !== '';
-        $acc['plain_text_reading'] = $this->ui->post('plain_text_reading') !== '';
         $safety = is_array($_POST['safety'] ?? null) ? $_POST['safety'] : [];
         $acc['safety'] = [
             'approval' => is_string($safety['approval'] ?? null) ? $safety['approval'] : 'new',
@@ -273,7 +272,7 @@ final class Accounts
     private function persist(array $acc): void
     {
         $this->ui->cfg->updateAccount($acc['email'], function (array $raw) use ($acc): array {
-            foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'plain_text', 'plain_text_reading', 'safety'] as $k) {
+            foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'plain_text', 'safety'] as $k) {
                 $raw[$k] = $acc[$k];
             }
             return $raw;

@@ -81,7 +81,7 @@ final class MailService
             $out[] = ['account' => $a['email'], 'name' => $a['name'], 'language' => $a['language'],
                 'can_send' => $a['permissions']['send'], 'can_move' => $a['permissions']['move'],
                 'can_delete' => $a['permissions']['delete'], 'can_manage_folders' => $a['permissions']['folders'],
-                'sends_plain_text_only' => $a['plain_text'], 'reads_plain_text_only' => $a['plain_text_reading']];
+                'plain_text_only' => $a['plain_text']];
         }
         return ['accounts' => $out];
     }
@@ -139,10 +139,10 @@ final class MailService
         $out['message_id'] = Mime::messageIds($h['message-id'] ?? '')[0] ?? null;
         $marker = bin2hex(random_bytes(4));
         $out['content_notice'] = self::notice($marker);
-        $out += self::visible($body, $marker, self::MAX_BODY, $acc['plain_text_reading']);
+        $out += self::visible($body, $marker, self::MAX_BODY, $acc['plain_text']);
         if ($body['html'] !== '') {
             $out['has_html'] = true;
-            if ($includeHtml && $acc['plain_text_reading']) {
+            if ($includeHtml && $acc['plain_text']) {
                 $out['html_note'] = 'This mailbox gives e-mails as plain text only: the HTML is not available.';
             } elseif ($includeHtml) {
                 $out['html'] = Visible::wrap(mb_substr($body['html'], 0, self::MAX_BODY), $marker);
@@ -203,7 +203,7 @@ final class MailService
                     $s = $im->summary($cm) + ['folder' => $f, 'message_id' => $mid];
                     if ($includeBodies) {
                         $b = $im->body($cm);
-                        $s += self::visible($b, $marker, 8000, $acc['plain_text_reading']);
+                        $s += self::visible($b, $marker, 8000, $acc['plain_text']);
                         $s['attachments'] = $b['attachments'];
                     }
                     $found[$mid] = $s;
@@ -235,7 +235,7 @@ final class MailService
         if (preg_match('/^' . Mime::UNCONFIRMED . '[ \t]*:/mi', $head)) {
             return 'The attachments of this e-mail were passed on unread from an e-mail whose sender was not confirmed, so they stay closed.';
         }
-        if (!$acc['plain_text_reading']) {
+        if (!$acc['plain_text']) {
             return null;
         }
         $from = SenderCheck::from($head);
@@ -257,7 +257,7 @@ final class MailService
      */
     public function file(array $acc, string $folder, MessageInterface $m, string $section, int $maxBytes): array
     {
-        $p = $this->imap($acc)->partOf($folder, $m, $section, $maxBytes, $acc['plain_text_reading']);
+        $p = $this->imap($acc)->partOf($folder, $m, $section, $maxBytes, $acc['plain_text']);
         return $p + ['unconfirmed' => $this->attachmentsClosed($acc, $folder, $m) !== null || $this->passedOn($p['data'])];
     }
 
@@ -293,7 +293,7 @@ final class MailService
     /** @return array result; for images contains image_data/image_mime which the tool layer turns into image content */
     public function getAttachment(array $acc, string $folder, int $uid, string $section, string $format): array
     {
-        $textOnly = $acc['plain_text_reading'];
+        $textOnly = $acc['plain_text'];
         if ($textOnly && $format === 'base64') {
             throw new UserError('This mailbox gives attachments as text only: base64 is not available. Use format text.');
         }

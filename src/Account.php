@@ -14,9 +14,10 @@ namespace AnyMailMcp;
  *   folders      [sent, drafts, trash]   null = detect (SPECIAL-USE flags, then common names)
  *   permissions  [send, move, delete, folders]   all false by default; drafts and flags are always allowed
  *   signature    [text, html, images => [key => file], images_mode => link|embed]
- *   plain_text   true: e-mails and drafts written here have no HTML version (see Outbox::compose)
- *   plain_text_reading   true: the AI gets text only – no raw HTML or files, attachments only from confirmed trusted senders
- *                (see MailService::getAttachment, Mail\SenderCheck)
+ *   plain_text   true ("Extra plain text protection"): e-mails and drafts written here have no HTML version (see
+ *                Outbox::compose), and the AI gets text only – no raw HTML or files, attachments only from confirmed
+ *                trusted senders (see MailService::getAttachment, Mail\SenderCheck). One switch for both: what the AI
+ *                may not read as HTML must not leave the mailbox as HTML either, quoted in a reply to another mailbox.
  *   safety       [approval: new|always|never, trusted: [address or @domain], max_per_hour, max_bulk]   see SendGuard
  *                auth_server: the mail server's name in its Authentication-Results headers   see Mail\SenderCheck
  */
@@ -58,7 +59,6 @@ final class Account
                 // These providers file messages sent over SMTP into Sent themselves; appending would duplicate them.
                 : !preg_match('/(^|\.)(gmail\.com|googlemail\.com|office365\.com|outlook\.com)$/', strtolower((string) ($a['smtp']['host'] ?? ''))),
             'plain_text' => ($a['plain_text'] ?? false) === true,
-            'plain_text_reading' => ($a['plain_text_reading'] ?? false) === true,
             'safety' => [
                 'approval' => in_array($a['safety']['approval'] ?? null, Mail\SendGuard::MODES, true) ? $a['safety']['approval'] : 'new',
                 'trusted' => array_values(array_unique(array_filter(array_map(

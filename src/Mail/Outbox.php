@@ -378,7 +378,7 @@ final class Outbox
                 $m = $fetched[$src['email']][$folder][(int) $att['uid']] ??= $im->fetch($folder, (int) $att['uid']);
                 $p = $this->mail->file($src, $folder, $m, (string) $att['section'], Mime::MAX_ATTACHMENT_BYTES);
                 $ending = fn (string $file) => strtolower(pathinfo($file, PATHINFO_EXTENSION));
-                if ($src['plain_text_reading'] && $name !== null && $ending($name) !== $ending($p['name'])) {
+                if ($src['plain_text'] && $name !== null && $ending($name) !== $ending($p['name'])) {
                     // The ending decides how a file is read: an HTML page named .txt would be given with its hidden parts.
                     throw new UserError($label . '.filename must keep the ending of ' . $p['name'] . ' in this mailbox');
                 }
