@@ -613,8 +613,8 @@ final class MailService
     /**
      * The open instruction at this UID in INBOX, for an action that names it in a mailbox that acts on instructions only (see
      * SendGuard::uninstructed()); null if there is none.
-     * @return ?array{subject: string, people: list<string>, conversation: \Closure(): list<string>} people: see
-     *         Instructions::instructionPeople(); conversation: gives those of its conversation, which takes a search
+     * @return ?array{subject: string, people: list<string>, answered: \Closure(): list<string>} people: see
+     *         Instructions::instructionPeople(); answered: gives those of the e-mail it answers, which takes a search
      */
     public function instruction(array $acc, int $uid): ?array
     {
@@ -633,10 +633,10 @@ final class MailService
             return null;
         }
         return ['subject' => (string) Instructions::redact($this->phrases(), Visible::cleanText((string) $m->subject())[0]),
-            'people' => Instructions::instructionPeople($acc, $m->head(), Instructions::ownText((string) $m->subject(), $read()['text'], $read()['html'])),
-            'conversation' => function () use ($acc, $uid, $m): array {
+            'people' => Instructions::instructionPeople($acc, $m->head(), Instructions::ownText((string) $m->subject(), $read()['text'], $read()['html'], Instructions::answers($m->head()))),
+            'answered' => function () use ($acc, $uid, $m): array {
                 $this->getThread($acc, 'INBOX', $uid, false, $m, $mails);
-                return Instructions::conversationPeople($acc, $m->head(), $uid, $mails ?? []);
+                return Instructions::answeredPeople($acc, $m->head(), $uid, $mails ?? []);
             }];
     }
 

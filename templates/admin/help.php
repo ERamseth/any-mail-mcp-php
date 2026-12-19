@@ -87,9 +87,12 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
     every such attempt, so this setting holds the agent's actions instead. E-mails to anyone but instructors, moving and deleting wait under
     <b>Approvals</b> unless the agent names an open instruction it carries out. With one, an e-mail goes out without approval only to the people
     of that instruction and to the trusted addresses of the mailbox; to anyone else it waits too. Its people are its sender and recipients,
-    the addresses the instructor wrote in it themselves, and the senders and recipients of the e-mails it answers, if those were in the
-    mailbox before it. Addresses in text it quotes or forwards, addresses behind links and e-mails that join the conversation later do not
-    count: for those, write the address into the instruction. The other rules (new recipients, hourly limits) still apply. E-mails to
+    the addresses the instructor wrote in it themselves, and the sender and recipients of the one e-mail it is an answer to, if that e-mail
+    was in the mailbox before it. Nothing else counts: no address in text it quotes or forwards or behind a link, no e-mail further up
+    in the conversation or added to it later. To name someone, write the address in a sentence of your own text: in a new e-mail, or above the
+    quoted part of an answer or a forwarded e-mail. Where the server cannot tell your text from quoted text, it counts no address at all:
+    in an answer or a forwarded e-mail that shows no quoted part, in an e-mail whose subject has a colon (<code>Fwd:</code>) and no quoted part,
+    and from a block of lines like <code>To: …</code> / <code>Cc: …</code> on. The subject only names people in a new e-mail without a colon in it. The other rules (new recipients, hourly limits) still apply. E-mails to
     instructors, drafts, reading and marking instructions done need no instruction.</li>
   <li><b>Copies:</b> instructors you choose get a copy of every e-mail the mailbox sends: a separate e-mail from the instruction address with
     the sent e-mail attached, so a reply to it reaches nobody else.</li>

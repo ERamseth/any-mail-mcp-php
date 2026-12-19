@@ -84,8 +84,8 @@ final class SendGuard
                 : 'Message ' . $this->named . ' in INBOX is no open verified instruction, so nothing asks for ' . $what . '.';
         }
         $others = array_filter($outsiders, fn ($r) => !Account::trusts($acc, $r) && !in_array($r, $instruction['people'], true));
-        if ($others !== []) { // the people of its conversation take a search, so they are asked for last
-            $others = array_diff($others, $instruction['conversation']());
+        if ($others !== []) { // the people of the e-mail it answers take a search, so they are asked for last
+            $others = array_diff($others, $instruction['answered']());
         }
         return $others === [] ? null : 'The instruction "' . $instruction['subject'] . '" (message ' . $this->named
             . ') does not name ' . implode(', ', $others) . ', and this mailbox acts on instructions only.';

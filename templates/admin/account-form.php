@@ -124,8 +124,8 @@ IMAP is for reading, SMTP for sending.</p>
     <label class="check"><input type="checkbox" name="agent[instructed_only]" value="1"<?= $ag['instructed_only'] ? ' checked' : '' ?>> Act on instructions only</label>
     <p class="hint">Whatever an e-mail from someone else asks the agent to do: e-mails to anyone but instructors, moving and deleting wait under
       <b>Approvals</b> unless the agent carries out an open instruction. Even then, an e-mail only goes out without approval to the people of
-      that instruction – its sender and recipients, those of the e-mails it answers, the addresses you wrote in it yourself (not in quoted
-      or forwarded text) – and to the trusted addresses above.
+      that instruction – its sender and recipients, those of the e-mail it is an answer to, the addresses you wrote in a sentence of your
+      own text (not in quoted or forwarded text; see Help) – and to the trusted addresses above.
       E-mails to instructors, drafts and reading need no instruction.</p>
     <details<?= $ag['smtp_username'] !== '' ? ' open' : '' ?>><summary class="muted">Own login for sending as the instruction address (only if needed)</summary>
       <p class="hint">Leave empty to send with this mailbox's SMTP login. Fill in only if your mail host refuses that, or rewrites the sender.</p>

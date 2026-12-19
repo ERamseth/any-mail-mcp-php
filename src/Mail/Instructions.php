@@ -536,7 +536,7 @@ final class Instructions
     /**
      * Who an e-mail for an instruction may go to without approval in a mailbox that acts on instructions only, apart from
      * instructors and trusted addresses (see SendGuard::uninstructed()): the sender and recipients of the instruction and the
-     * addresses its sender wrote in it, and (conversationPeople()) the senders and recipients of the e-mails it answers.
+     * addresses its sender wrote in it, and (answeredPeople()) the sender and recipients of the e-mail it answers.
      * @param string $head the instruction's header
      * @param string $own what its sender wrote themselves, see ownText()
      * @return list<string> lower case, without the mailbox's own addresses
@@ -550,68 +550,99 @@ final class Instructions
     }
 
     /**
-     * What the sender of an e-mail wrote in it themselves, as far as that can be told: the subject unless it is the subject of
-     * an answer or a forwarded e-mail, and the visible text up to the first part that is quoted or forwarded. Without the
-     * addresses of links, which a reader does not see. Others wrote the rest, and the sender may not have read all of it: an
-     * address in there is nobody the instruction names.
+     * What the sender of an e-mail wrote in it themselves: the visible text up to the first part that is quoted or forwarded,
+     * without the addresses of links, which a reader does not see. Others wrote the rest, and the sender may not have read all
+     * of it: an address in there is nobody the instruction names.
+     *
+     * Where it cannot be told, nothing counts. Mail programs mark what they quote in many ways and languages, so:
+     *  - a block of lines like "From: …" / "Sent: …" is taken as the header of a quoted e-mail whatever its words are, and so
+     *    is such a block the sender wrote;
+     *  - an answer, and an e-mail whose subject has a colon ("Fwd:", "I:", "RV:" … – there is no list of all of them), gives
+     *    nothing when no quoted part is found in it;
+     *  - the subject only counts in an e-mail that is neither.
      * @param string $text the plain-text part
      * @param string $html the HTML part
+     * @param bool $answers the e-mail answers another one (see answers())
      */
-    public static function ownText(string $subject, string $text, string $html): string
+    public static function ownText(string $subject, string $text, string $html, bool $answers = false): string
     {
         // Mail programs put what they quote into a <blockquote>.
         $quote = $html === '' ? false : stripos($html, '<blockquote');
         $lines = preg_split('/\R/u', Visible::body($text, $quote === false ? $html : substr($html, 0, $quote) . ' ')['text']) ?: [];
-        $from = '/^\s*\**(from|von|de|da|van|från|fra|od)\s*:/iu';
-        $next = '/^\s*\**(sent|date|to|subject|gesendet|datum|an|betreff|envoyé|à|objet|enviado|fecha|para|asunto|inviato|data|a|oggetto|verzonden|aan|onderwerp|skickat|till|ämne|sendt|til|emne)\s*:/iu';
         $end = $quote === false ? null : count($lines);
+        // "> quoted", "--- Forwarded message ---", a line of dashes or the like, and what Apple's program writes.
+        $mark = '/^\s*>|^\s*-{2,}\s*[^\s\-].*-{2,}\s*$|^\s*[-_=*—–]{5,}\s*$|^\s*Begin forwarded message:/iu';
+        // "From: Eve <eve@firm.com>", "*Von:* …", "发件人：…": a short name, a colon, then a space or the end of the line.
+        $label = '/^\s*[*_]*\p{L}[\p{L}\p{M}\p{Zs}.\'’\-\/]{0,24}[*_]*\s*(:[*_]*(\s|$)|：)/u';
+        $blank = fn (string $line) => trim($line) === '';
         foreach ($lines as $i => $line) {
-            if (preg_match('/^\s*>|^\s*-{2,}\s*[^\s\-].*-{2,}\s*$|^\s*_{5,}\s*$|^\s*Begin forwarded message:/iu', $line) === 1 // quoted; "--- Forwarded message ---"
-                || (preg_match($from, $line) === 1 && preg_grep($next, array_slice($lines, $i + 1, 4)) !== [])) { // the header of a quoted e-mail
+            if ($blank($line)) {
+                continue;
+            }
+            if (preg_match($mark, $line) === 1) {
                 $end = $i;
                 break;
             }
-        }
-        if ($end !== null) {
-            $lines = array_slice($lines, 0, $end);
-            // "On Monday, Frank <frank@firm.com> wrote:" in any language: the lines right before the quote, if they end in a colon.
-            $own = $lines;
-            while ($own !== [] && trim(end($own)) === '') {
-                array_pop($own);
-            }
-            if ($own !== [] && str_ends_with(rtrim(end($own)), ':')) {
-                for ($n = 0; $n < 3 && $own !== [] && trim(end($own)) !== ''; $n++) {
-                    array_pop($own);
+            if ($i === 0 || $blank($lines[$i - 1])) { // a paragraph begins: the header of a quoted e-mail?
+                $paragraph = [];
+                for ($j = $i; $j < count($lines) && !$blank($lines[$j]) && preg_match($mark, $lines[$j]) !== 1; $j++) {
+                    $paragraph[] = $lines[$j];
                 }
-                $lines = $own;
+                if (count(preg_grep($label, $paragraph) ?: []) >= 2 && preg_match('/[@\d]/', implode("\n", $paragraph)) === 1) {
+                    $end = $i;
+                    break;
+                }
             }
         }
-        return (preg_match(self::SUBJECT_PREFIX, $subject) === 1 ? '' : $subject . "\n") . implode("\n", $lines);
+        $forwarded = preg_match('/[:：]/u', $subject) === 1; // maybe: see above
+        if ($end === null) {
+            return $answers || $forwarded ? '' : $subject . "\n" . implode("\n", $lines);
+        }
+        $lines = array_slice($lines, 0, $end);
+        // "On Monday, Frank <frank@firm.com> wrote:" in any language: the paragraph right before the quote, if it ends in a colon.
+        while ($lines !== [] && $blank(end($lines))) {
+            array_pop($lines);
+        }
+        if ($lines !== [] && preg_match('/[:：]\s*$/u', end($lines)) === 1) {
+            while ($lines !== [] && !$blank(end($lines))) {
+                array_pop($lines);
+            }
+        }
+        return implode("\n", $lines);
+    }
+
+    /** Whether an e-mail answers another one, by its header. */
+    public static function answers(string $head): bool
+    {
+        return self::answered(Mime::parseHeaders($head)) !== [];
     }
 
     /**
-     * The people of the e-mails an instruction answers: their senders and recipients (From, To, Cc). Only e-mails the
-     * instruction names (References, In-Reply-To) that were in INBOX before it, or are in the folder for sent mail, where moving
-     * anything needs approval: an e-mail that came later, or one that only points at the conversation, adds nobody. Where two
-     * e-mails carry the same Message-ID, only people both name count.
+     * The people of the e-mail an instruction answers: its sender and recipients (From, To, Cc). Only the one e-mail it is the
+     * answer to (In-Reply-To, else the last of References), which its sender had before them; and only if it was in INBOX before
+     * the instruction, or is in the folder for sent mail, where moving anything needs approval. Not the e-mails further up:
+     * that line is copied from the e-mail answered, and so written by whoever wrote that one – an outsider, or the agent when
+     * it asks its instructor something as an answer to an e-mail of its choice. Its own question names only the instructor.
+     * An e-mail that came later adds nobody; where two carry that Message-ID, only people both name count.
      * @param string $head the instruction's header
      * @param int $uid its uid in INBOX
      * @param list<array{folder: string, uid: int, head: string}> $mails the e-mails found for its conversation, in INBOX and sent mail
      * @return list<string> see instructionPeople()
      */
-    public static function conversationPeople(array $acc, string $head, int $uid, array $mails): array
+    public static function answeredPeople(array $acc, string $head, int $uid, array $mails): array
     {
-        $answered = self::answered(Mime::parseHeaders($head));
-        $by = [];
-        foreach ($mails as $mail) {
+        $h = Mime::parseHeaders($head);
+        $parent = Mime::messageIds($h['in-reply-to'] ?? '')[0] ?? (array_slice(Mime::messageIds($h['references'] ?? ''), -1)[0] ?? null);
+        $people = null;
+        foreach ($parent === null ? [] : $mails as $mail) {
             $id = Mime::messageIds(Mime::parseHeaders($mail['head'])['message-id'] ?? '')[0] ?? null;
-            if ($id === null || !in_array($id, $answered, true) || ($mail['folder'] === 'INBOX' && $mail['uid'] >= $uid)) {
+            if ($id !== $parent || ($mail['folder'] === 'INBOX' && $mail['uid'] >= $uid)) {
                 continue;
             }
-            $people = self::addresses(self::header($mail['head']), ['from', 'to', 'cc']);
-            $by[$id] = isset($by[$id]) ? array_intersect($by[$id], $people) : $people;
+            $named = self::addresses(self::header($mail['head']), ['from', 'to', 'cc']);
+            $people = $people === null ? $named : array_intersect($people, $named);
         }
-        return self::others($acc, array_merge([], ...array_values($by)));
+        return self::others($acc, $people ?? []);
     }
 
     /** The Message-IDs of the e-mails an e-mail answers. @param array $h its header, see Mime::parseHeaders() @return list<string> */
@@ -620,7 +651,7 @@ final class Instructions
         return array_values(array_unique(array_merge(Mime::messageIds($h['references'] ?? ''), Mime::messageIds($h['in-reply-to'] ?? ''))));
     }
 
-    /** The header lines that say who an instruction may be carried out for (see instructionPeople(), conversationPeople()), as one value. */
+    /** The header lines that say who an instruction may be carried out for (see instructionPeople(), answeredPeople()), as one value. */
     private static function lines(?IMessage $parsed, array $h): string
     {
         $people = array_unique(self::addresses($parsed, ['to', 'cc', 'reply-to']));
