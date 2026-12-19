@@ -482,6 +482,23 @@ final class Imap
         return $this->query($folder)->withHeaders()->withFlags()->withBody()->byUids([$uid])->first() ?? throw self::notFound($folder, $uid);
     }
 
+    /**
+     * Several complete messages as text, in one request; UIDs that no longer exist are left out.
+     * @return array<int, string> by UID
+     */
+    public function raws(string $folder, array $uids): array
+    {
+        if ($uids === []) {
+            return [];
+        }
+        $this->folder($folder)->select();
+        $by = [];
+        foreach ($this->query($folder)->withHeaders()->withBody()->byUids($uids) as $m) {
+            $by[$m->uid()] = (string) $m;
+        }
+        return $by;
+    }
+
     /** @param array<string, bool> $flags seen/flagged/answered => set or clear */
     public function setFlags(string $folder, array $uids, array $flags): void
     {

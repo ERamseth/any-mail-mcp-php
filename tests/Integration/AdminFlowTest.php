@@ -123,6 +123,38 @@ final class AdminFlowTest extends TestCase
         $this->assertStringContainsString('dot ok', $html, 'status checked after saving');
         $this->assertMatchesRegularExpression('~\d+ unread~', $html);
 
+        // Instructions by e-mail: off until an address is set; complete settings only; the phrase never goes back to the browser.
+        $edit = '/admin/account?email=alice%40example.test';
+        [, , $html] = $this->http('GET', $edit);
+        $this->assertStringContainsString('Instructions by e-mail', $html);
+        $this->assertStringContainsString('name="agent[address]" value=""', $html);
+        $agent = ['address' => 'alice-orders@example.test', 'instructors' => "bob@example.test\n@other.test", 'copies' => 'bob@example.test', 'phrase' => 'Blue Heron 42'];
+        [$st, , $html] = $this->http('POST', $edit, $form(3465) + ['plain_text' => '1', 'agent' => $agent]);
+        $this->assertSame(400, $st);
+        $this->assertStringContainsString('Not usable as instructors (full addresses only, not the mailbox&#039;s own): @other.test', $html);
+        $this->assertStringContainsString('need your mail server&#039;s name', $html);
+        $this->assertStringNotContainsString('Blue Heron', $html);
+        $agent['instructors'] = 'bob@example.test';
+        [$st] = $this->http('POST', $edit, $form(3465) + ['plain_text' => '1', 'safety' => ['auth_server' => 'mx.example.test'], 'agent' => $agent]);
+        $this->assertSame(302, $st);
+        $this->assertStringNotContainsString('Blue Heron', $this->config(), 'stored encrypted');
+        [, , $html] = $this->http('GET', $edit);
+        $this->assertStringContainsString('name="agent[address]" value="alice-orders@example.test"', $html);
+        $this->assertStringContainsString('saved; leave empty to keep it', $html);
+        $this->assertStringNotContainsString('Blue Heron', $html);
+        // Saving again without typing the phrase keeps it; an empty address switches the channel off.
+        unset($agent['phrase']);
+        [$st] = $this->http('POST', $edit, $form(3465) + ['plain_text' => '1', 'safety' => ['auth_server' => 'mx.example.test'], 'agent' => $agent]);
+        $this->assertSame(302, $st);
+        putenv('ANY_MAIL_MCP_DATA=' . $this->dataDir); // read what the server saved
+        $cfg = \AnyMailMcp\Config::load(dirname(__DIR__, 2));
+        $acc = \AnyMailMcp\Account::withSecrets($cfg->account('alice@example.test'), new \AnyMailMcp\Crypto($this->dataDir));
+        $this->assertSame(['Blue Heron 42', ['bob@example.test']], [$acc['agent']['phrase'], $acc['agent']['copies']]);
+        $this->assertTrue(\AnyMailMcp\Mail\Instructions::active($acc));
+        [$st] = $this->http('POST', $edit, $form(3465) + ['plain_text' => '1', 'safety' => ['auth_server' => 'mx.example.test'], 'agent' => ['address' => ''] + $agent]);
+        $this->assertSame(302, $st);
+        $this->assertFalse(\AnyMailMcp\Mail\Instructions::active(\AnyMailMcp\Config::load(dirname(__DIR__, 2))->account('alice@example.test')));
+
         // Signature editor: text plus a logo builds an HTML signature that uses cid:logo.
         $png = sys_get_temp_dir() . '/amm-logo-' . bin2hex(random_bytes(3)) . '.png';
         $img = imagecreatetruecolor(60, 20);

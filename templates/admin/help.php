@@ -57,6 +57,38 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
     </ul></li>
 </ul>
 
+<h2 id="instructions">Instructions by e-mail (for AI agents)</h2>
+<p>For a mailbox an AI agent works with on its own, for example <code>agent@example.com</code>. Everything that arrives at that address is
+  information for the agent – forwarded bills, links, background – from anyone. Instructions come through a second address that only you and
+  the people you choose know, for example <code>secretagent@example.com</code>, set up at your mail provider to deliver into the same mailbox
+  (a forwarder that keeps the To line). Set it up per mailbox under <i>Instructions by e-mail</i>, or with <code>php bin/amm instruction-channel agent@example.com</code>.</p>
+<ul>
+  <li><b>What counts as an instruction:</b> an e-mail to the instruction address, from one of the <i>instructors</i> you list, that your mail
+    server confirmed comes from them (the same check as for attachments, so the mail server's name must be set), holding the <i>secret phrase</i>
+    exactly – upper and lower case count – in its subject or text, and dated within the last <?= AnyMailMcp\Mail\Instructions::MAX_AGE_DAYS ?> days.
+    Everything else is information, also what instructors send to the general address. Type the phrase into every instruction; it is never quoted back.</li>
+  <li><b>The agent never sees the phrase:</b> it is cut from everything it reads, in upper or lower case and with any spacing between its
+    words (written differently, for example with dashes between the letters, it is not recognised). Searches do not give it away either: an
+    e-mail is only found by words the agent could read in it, not by a piece of the phrase. An e-mail from an instructor without the
+    phrase is marked as such, and the agent may answer that it could not verify it. E-mails from anyone else to the instruction address are
+    marked as not verified, and the agent is told not to answer them.</li>
+  <li><b>Two sender addresses:</b> the agent writes to instructors from the instruction address and to everyone else from the general address,
+    never both in one e-mail. E-mails to outsiders that name the instruction address or hold the phrase are not sent, and an instruction is never
+    forwarded or quoted to them. Instructors count as trusted: their attachments open, and e-mails to them need no approval. E-mails to new
+    outsiders still wait under <b>Approvals</b> – the agent tells you and sends you the link.</li>
+  <li><b>Copies:</b> instructors you choose get a copy of every e-mail the mailbox sends: a separate e-mail from the instruction address with
+    the sent e-mail attached, so a reply to it reaches nobody else.</li>
+  <li><b>Done:</b> the agent marks an instruction done when it has finished; the same e-mail sent again does not count a second time.</li>
+  <li><b>What it needs:</b> <i>Extra plain text protection</i> on. Nothing happens when mail arrives: the agent has to be started, for example on
+    a schedule, and look for instructions (the tool <code>list_instructions</code>). It remembers earlier conversations only through its own
+    memory, if it has one, and the e-mails themselves. Tell the agent in its own instructions that e-mails this server marks as verified come from you.</li>
+  <li><b>Sending as the instruction address:</b> most mail hosts let the mailbox's login send as an address that delivers into it. If yours
+    refuses, or rewrites the sender, make the instruction address a mailbox of its own that forwards here, and enter its login under
+    <i>Own login for sending as the instruction address</i>.</li>
+  <li><b>What it cannot prevent:</b> anyone who knows the instruction address can write to it, so keep it among the instructors – their mail
+    account is the real key. A phrase inside a picture cannot be cut out.</li>
+</ul>
+
 <h2>Troubleshooting</h2>
 <details><summary>"IMAP: … authentication failed"</summary><p>Wrong password, or the provider needs an app password / IMAP switched on (see above).</p></details>
 <details><summary>"Cannot connect … check host, port, firewall and certificate"</summary><p>Most often a certificate that does not match the server name – try the server name your host shows in the mail settings (see above). Otherwise check the port. Some hosts block outgoing connections on port 465/587 – ask your hosting provider.</p></details>
