@@ -34,14 +34,19 @@ $users = new Users($cfg);
 $users->migrateLegacy(); // as the web app does: older installations get their admin as a person
 $cmd = $argv[1] ?? 'help';
 
-$ask = function (string $q, ?string $default = null): string {
-    $v = readline($q . ($default !== null && $default !== '' ? " [$default]" : '') . ': ');
-    $v = trim((string) $v);
+// Answers from a file or another program are all read with fgets(): readline() and fgets() each keep what they read ahead, so
+// an answer read by one after the other had its turn would be lost.
+$tty = stream_isatty(STDIN);
+$ask = function (string $q, ?string $default = null) use ($tty): string {
+    $q .= ($default !== null && $default !== '' ? " [$default]" : '') . ': ';
+    if (!$tty) {
+        echo $q;
+    }
+    $v = trim((string) ($tty ? readline($q) : fgets(STDIN)));
     return $v === '' ? (string) $default : $v;
 };
-$secret = function (string $q): string {
+$secret = function (string $q) use ($tty): string {
     echo $q . ': ';
-    $tty = stream_isatty(STDIN);
     if ($tty) {
         shell_exec('stty -echo');
     }

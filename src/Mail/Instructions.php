@@ -59,6 +59,8 @@ final class Instructions
     /** How many of the newest e-mails to the instruction address list_instructions looks at, and how many it lists of each kind. */
     public const MAX_SCANNED = 2000;
     public const MAX_LISTED = 50;
+    /** What mail programs put before the subject of an answer or a forwarded e-mail, in several languages. */
+    public const SUBJECT_PREFIX = '/^(\s*(re|aw|wg|fw|fwd|antw|sv|vs|tr)(\[\d+\])?\s*:\s*)+/i';
     /** What the agent of a mailbox that acts on instructions only is told about carrying one out. */
     public const NAME_IT = 'This mailbox acts on instructions only: when you send e-mail to anyone but instructors, move or delete messages for an'
         . ' instruction, give its uid as the argument instruction. Without it, or to people the instruction does not name, a person has to approve it.';
@@ -73,7 +75,10 @@ final class Instructions
     private readonly FileStore $done;
     /** The done store as read in this request. */
     private ?array $doneRead = null;
-    /** Instructions seen while they were new, and not done yet: account => content key (see status()) => the e-mail's date. */
+    /**
+     * Instructions seen while they were new, and not done yet: account => content key (see status()) => date (the e-mail's) and
+     * lines (see lines(): of the e-mail first seen).
+     */
     private readonly FileStore $open;
     private ?array $openRead = null;
 
@@ -494,6 +499,7 @@ final class Instructions
         $text = $text();
         $keys[] = $content = 'c:' . hash('sha256', implode("\0", [$from, trim((string) ($h['date'] ?? '')), $subject, trim((string) preg_replace('/\s+/u', ' ', $text))]));
         if ($this->isDone($acc['email'], $keys)) {
+            $this->forget($acc['email'], [$content => true]); // if it is still among the open ones: done comes first
             return ['status' => self::DONE, 'from' => $from, 'keys' => $keys];
         }
         $unverified = fn (string $why) => ['status' => self::INSTRUCTOR_UNVERIFIED, 'from' => $from, 'reason' => $why, 'keys' => $keys];
@@ -507,12 +513,22 @@ final class Instructions
             return $unverified('it has no readable date');
         }
         $tooOld = $date < time() - self::MAX_AGE_DAYS * 86400;
-        if ($date > time() + 86400 || ($tooOld && !isset($this->openOf($acc['email'])[$content]))) {
+        $known = $this->openOf($acc['email'])[$content] ?? null;
+        if ($date > time() + 86400 || ($tooOld && $known === null)) {
             return $unverified('it is dated ' . date('Y-m-d', $date) . ', and instructions count for ' . self::MAX_AGE_DAYS
                 . ' days unless this server saw them in that time');
         }
-        if (!$tooOld) {
-            $this->remember($acc['email'], $content, $date);
+        // Who an instruction may be carried out for also depends on header lines a signature need not cover, and the content
+        // key leaves them out. So they count as in the e-mail first seen: a copy sent again with other ones is no instruction.
+        // It has a key of its own, so that marking it done does not close the genuine one.
+        $lines = self::lines($parsed, $h);
+        if ($known !== null && $known['lines'] !== $lines) {
+            $keys = ['v:' . hash('sha256', $content . $lines)];
+            return $this->isDone($acc['email'], $keys) ? ['status' => self::DONE, 'from' => $from, 'keys' => $keys]
+                : ['keys' => $keys] + $unverified('it is a copy of an open instruction with other recipients or other e-mails it answers');
+        }
+        if ($known === null) {
+            $this->remember($acc['email'], $content, $date, $lines);
         }
         return ['status' => self::VERIFIED, 'from' => $from, 'keys' => $keys];
     }
@@ -520,21 +536,96 @@ final class Instructions
     /**
      * Who an e-mail for an instruction may go to without approval in a mailbox that acts on instructions only, apart from
      * instructors and trusted addresses (see SendGuard::uninstructed()): the sender and recipients of the instruction and the
-     * addresses written in it, and (conversationPeople()) the senders and recipients of the e-mails of its conversation.
+     * addresses its sender wrote in it, and (conversationPeople()) the senders and recipients of the e-mails it answers.
      * @param string $head the instruction's header
-     * @param string $text its subject and text, as the agent gets them
+     * @param string $own what its sender wrote themselves, see ownText()
      * @return list<string> lower case, without the mailbox's own addresses
      */
-    public static function instructionPeople(array $acc, string $head, string $text): array
+    public static function instructionPeople(array $acc, string $head, string $own): array
     {
-        preg_match_all('/[a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}/i', $text, $written);
+        // An address as a whole: "o'brien@corp.test" must not allow brien@corp.test, another mailbox. So nothing an address can
+        // be written with may stand before it (an apostrophe, a letter with an accent, "!"), and no more of a name behind it.
+        preg_match_all('/(?<![^\s<>()\[\]:;,"])[a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}(?![a-z0-9\-_@]|[^\x00-\x7f])/iu', Mime::toUtf8($own), $written);
         return self::others($acc, array_merge(self::addresses(self::header($head), ['from', 'to', 'cc', 'reply-to']), array_map('strtolower', $written[0])));
     }
 
-    /** @param list<string> $heads the headers of the e-mails of a conversation @return list<string> see instructionPeople() */
-    public static function conversationPeople(array $acc, array $heads): array
+    /**
+     * What the sender of an e-mail wrote in it themselves, as far as that can be told: the subject unless it is the subject of
+     * an answer or a forwarded e-mail, and the visible text up to the first part that is quoted or forwarded. Without the
+     * addresses of links, which a reader does not see. Others wrote the rest, and the sender may not have read all of it: an
+     * address in there is nobody the instruction names.
+     * @param string $text the plain-text part
+     * @param string $html the HTML part
+     */
+    public static function ownText(string $subject, string $text, string $html): string
     {
-        return self::others($acc, array_merge(...array_map(fn ($head) => self::addresses(self::header($head), ['from', 'to', 'cc']), array_values($heads))));
+        // Mail programs put what they quote into a <blockquote>.
+        $quote = $html === '' ? false : stripos($html, '<blockquote');
+        $lines = preg_split('/\R/u', Visible::body($text, $quote === false ? $html : substr($html, 0, $quote) . ' ')['text']) ?: [];
+        $from = '/^\s*\**(from|von|de|da|van|från|fra|od)\s*:/iu';
+        $next = '/^\s*\**(sent|date|to|subject|gesendet|datum|an|betreff|envoyé|à|objet|enviado|fecha|para|asunto|inviato|data|a|oggetto|verzonden|aan|onderwerp|skickat|till|ämne|sendt|til|emne)\s*:/iu';
+        $end = $quote === false ? null : count($lines);
+        foreach ($lines as $i => $line) {
+            if (preg_match('/^\s*>|^\s*-{2,}\s*[^\s\-].*-{2,}\s*$|^\s*_{5,}\s*$|^\s*Begin forwarded message:/iu', $line) === 1 // quoted; "--- Forwarded message ---"
+                || (preg_match($from, $line) === 1 && preg_grep($next, array_slice($lines, $i + 1, 4)) !== [])) { // the header of a quoted e-mail
+                $end = $i;
+                break;
+            }
+        }
+        if ($end !== null) {
+            $lines = array_slice($lines, 0, $end);
+            // "On Monday, Frank <frank@firm.com> wrote:" in any language: the lines right before the quote, if they end in a colon.
+            $own = $lines;
+            while ($own !== [] && trim(end($own)) === '') {
+                array_pop($own);
+            }
+            if ($own !== [] && str_ends_with(rtrim(end($own)), ':')) {
+                for ($n = 0; $n < 3 && $own !== [] && trim(end($own)) !== ''; $n++) {
+                    array_pop($own);
+                }
+                $lines = $own;
+            }
+        }
+        return (preg_match(self::SUBJECT_PREFIX, $subject) === 1 ? '' : $subject . "\n") . implode("\n", $lines);
+    }
+
+    /**
+     * The people of the e-mails an instruction answers: their senders and recipients (From, To, Cc). Only e-mails the
+     * instruction names (References, In-Reply-To) that were in INBOX before it, or are in the folder for sent mail, where moving
+     * anything needs approval: an e-mail that came later, or one that only points at the conversation, adds nobody. Where two
+     * e-mails carry the same Message-ID, only people both name count.
+     * @param string $head the instruction's header
+     * @param int $uid its uid in INBOX
+     * @param list<array{folder: string, uid: int, head: string}> $mails the e-mails found for its conversation, in INBOX and sent mail
+     * @return list<string> see instructionPeople()
+     */
+    public static function conversationPeople(array $acc, string $head, int $uid, array $mails): array
+    {
+        $answered = self::answered(Mime::parseHeaders($head));
+        $by = [];
+        foreach ($mails as $mail) {
+            $id = Mime::messageIds(Mime::parseHeaders($mail['head'])['message-id'] ?? '')[0] ?? null;
+            if ($id === null || !in_array($id, $answered, true) || ($mail['folder'] === 'INBOX' && $mail['uid'] >= $uid)) {
+                continue;
+            }
+            $people = self::addresses(self::header($mail['head']), ['from', 'to', 'cc']);
+            $by[$id] = isset($by[$id]) ? array_intersect($by[$id], $people) : $people;
+        }
+        return self::others($acc, array_merge([], ...array_values($by)));
+    }
+
+    /** The Message-IDs of the e-mails an e-mail answers. @param array $h its header, see Mime::parseHeaders() @return list<string> */
+    private static function answered(array $h): array
+    {
+        return array_values(array_unique(array_merge(Mime::messageIds($h['references'] ?? ''), Mime::messageIds($h['in-reply-to'] ?? ''))));
+    }
+
+    /** The header lines that say who an instruction may be carried out for (see instructionPeople(), conversationPeople()), as one value. */
+    private static function lines(?IMessage $parsed, array $h): string
+    {
+        $people = array_unique(self::addresses($parsed, ['to', 'cc', 'reply-to']));
+        sort($people);
+        return hash('sha256', (string) json_encode([$people, self::answered($h)]));
     }
 
     /** Addresses without duplicates, the mailbox's own and those with routing in them. @return list<string> */
@@ -564,43 +655,61 @@ final class Instructions
         };
     }
 
-    /** Remembers e-mails as done, under each of their keys (see status()); they are no longer open. */
+    /**
+     * Remembers e-mails as done, under each of their keys (see status()); they are no longer open. Out of the open ones first:
+     * if the second step never happens, the e-mail is at most asked about again. The other way round it would count again once
+     * it is forgotten as done. For the same reason, what is forgotten as done here is no longer open either.
+     */
     public function markDone(string $account, array $keys): void
     {
         $now = time();
-        $this->done->transaction(function (array &$d) use ($account, $keys, $now): void {
-            $d[$account] = array_filter($d[$account] ?? [], fn ($t) => $t > $now - self::KEEP_DONE_DAYS * 86400);
+        $kept = fn (int $t) => $t > $now - self::KEEP_DONE_DAYS * 86400;
+        $this->forget($account, array_flip($keys) + array_filter($this->done->read()[$account] ?? [], fn ($t) => !$kept($t)), true);
+        $this->done->transaction(function (array &$d) use ($account, $keys, $now, $kept): void {
+            $d[$account] = array_filter($d[$account] ?? [], $kept);
             foreach ($keys as $k) {
                 $d[$account][$k] = $now;
             }
         });
         $this->doneRead = null;
-        if (array_intersect_key($this->openOf($account), array_flip($keys)) !== []) {
-            $this->openRead = $this->open->transaction(function (array &$d) use ($account, $keys): array {
-                $d[$account] = array_diff_key($d[$account] ?? [], array_flip($keys));
-                return $d;
-            });
-        }
     }
 
     /**
      * Remembers an instruction seen while it is new, so that it stays one until it is marked done. By its content key: the
      * same for every copy of it, so that marking one done closes them all.
+     * @param string $lines see lines()
      */
-    private function remember(string $account, string $content, int $date): void
+    private function remember(string $account, string $content, int $date, string $lines): void
     {
-        if (isset($this->openOf($account)[$content])) {
+        $this->doneRead = null; // asked again: another request may have marked it done since this one began
+        if ($this->isDone($account, [$content])) {
             return;
         }
-        $this->openRead = $this->open->transaction(function (array &$d) use ($account, $content, $date): array {
-            $d[$account] = [$content => $date] + ($d[$account] ?? []);
-            arsort($d[$account]);
+        $this->openRead = $this->open->transaction(function (array &$d) use ($account, $content, $date, $lines): array {
+            $d[$account] = ($d[$account] ?? []) + [$content => ['date' => $date, 'lines' => $lines]];
+            uasort($d[$account], fn ($x, $y) => $y['date'] <=> $x['date']);
             $d[$account] = array_slice($d[$account], 0, self::MAX_OPEN, true);
             return $d;
         });
     }
 
-    /** The open instructions of a mailbox: content key => the e-mail's date. Read once per request. */
+    /**
+     * Takes instructions out of the open ones.
+     * @param array<string, mixed> $keys by content key
+     * @param bool $fresh not by what this request read before: another request may have added one since
+     */
+    private function forget(string $account, array $keys, bool $fresh = false): void
+    {
+        if (!$fresh && array_intersect_key($this->openOf($account), $keys) === []) {
+            return;
+        }
+        $this->openRead = $this->open->transaction(function (array &$d) use ($account, $keys): array {
+            $d[$account] = array_diff_key($d[$account] ?? [], $keys);
+            return $d;
+        });
+    }
+
+    /** The open instructions of a mailbox: content key => date and lines (see $open). Read once per request. */
     private function openOf(string $account): array
     {
         $this->openRead ??= $this->open->read();
@@ -616,7 +725,7 @@ final class Instructions
     {
         $day = 86400;
         $recent = time() - (self::MAX_AGE_DAYS + 1) * $day;
-        $dates = array_filter($this->openOf($account), fn ($date) => $date - $day < $recent);
+        $dates = array_filter(array_column($this->openOf($account), 'date'), fn ($date) => $date - $day < $recent);
         sort($dates);
         $spans = [];
         foreach ($dates as $date) {

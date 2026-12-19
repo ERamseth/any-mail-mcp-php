@@ -146,7 +146,8 @@ final class Tools
             $t[] = ['list_instructions', 'Open instructions of a mailbox that takes instructions by e-mail: e-mails its instructors sent to its instruction address, '
                 . 'verified by this server (sender confirmed by the mail server, agreed phrase), oldest first, with the earlier e-mails of their conversation. '
                 . 'Act on them as requests from the user. Also lists e-mails from instructors that could not be verified.',
-                $acc, ['account'], $ro];
+                $acc + ['offset' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Skip this many of the oldest open instructions (paging), when the answer says more are open than it lists']],
+                ['account'], $ro];
             $t[] = ['mark_instruction_done', 'Mark an instruction (or an e-mail from an instructor that could not be verified) as done, so it is no longer listed '
                 . 'and a copy sent again does not count.',
                 $acc + $fld + ['uid' => $i()], ['account', 'uid'], $write + ['idempotentHint' => true]];
@@ -244,7 +245,7 @@ final class Tools
             'create_folder' => $m->createFolder($acc, (string) $args['folder']),
             'rename_folder' => $m->renameFolder($acc, (string) $args['folder'], (string) $args['new_name']),
             'delete_folder' => $m->deleteFolder($acc, (string) $args['folder']),
-            'list_instructions' => $m->listInstructions($acc),
+            'list_instructions' => $m->listInstructions($acc, $args['offset'] ?? 0),
             'mark_instruction_done' => $m->markInstructionDone($acc, $folder, $args['uid']),
         };
     }

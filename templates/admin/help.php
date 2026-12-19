@@ -86,8 +86,10 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
   <li><b>Act on instructions only</b> (optional): the agent may be talked into something by any e-mail it reads, and no filter recognises
     every such attempt, so this setting holds the agent's actions instead. E-mails to anyone but instructors, moving and deleting wait under
     <b>Approvals</b> unless the agent names an open instruction it carries out. With one, an e-mail goes out without approval only to the people
-    of that instruction – its sender and recipients, those of the e-mails of its conversation, the addresses written in it – and to the
-    trusted addresses of the mailbox; to anyone else it waits too. The other rules (new recipients, hourly limits) still apply. E-mails to
+    of that instruction and to the trusted addresses of the mailbox; to anyone else it waits too. Its people are its sender and recipients,
+    the addresses the instructor wrote in it themselves, and the senders and recipients of the e-mails it answers, if those were in the
+    mailbox before it. Addresses in text it quotes or forwards, addresses behind links and e-mails that join the conversation later do not
+    count: for those, write the address into the instruction. The other rules (new recipients, hourly limits) still apply. E-mails to
     instructors, drafts, reading and marking instructions done need no instruction.</li>
   <li><b>Copies:</b> instructors you choose get a copy of every e-mail the mailbox sends: a separate e-mail from the instruction address with
     the sent e-mail attached, so a reply to it reaches nobody else.</li>
