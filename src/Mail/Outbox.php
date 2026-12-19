@@ -36,7 +36,6 @@ final class Outbox
             'html' => trim($html) !== '' ? $html : null,
             'attachments' => $this->resolveAttachments($acc, $args['attachments'] ?? []),
         ];
-        $c['instruction_source'] = in_array(true, array_column($c['attachments'], 'instruction'), true);
         if ($requireTo && $c['to'] === []) {
             throw new UserError('At least one recipient (to) is required');
         }
@@ -204,9 +203,8 @@ final class Outbox
         $phrases = $this->mail->phrases();
         $subject = Instructions::redact($phrases, $subject); // instructors type it anew each time; it is never passed on
         $args['subject'] = (preg_match($already, $subject) ? '' : $prefix) . $subject;
-        $own = Instructions::ownAddresses($acc);
-        $notSelf = fn (string $e) => !in_array(strtolower($e), $own, true);
-        $emails = fn (array $list) => array_values(array_filter(array_map(fn ($x) => (string) $x->email(), $list), $notSelf));
+        $emails = fn (array $list) => array_values(array_filter(array_map(fn ($x) => (string) $x->email(), $list),
+            fn (string $e) => !Instructions::isOwn($acc, $e)));
 
         if (!$forward && !isset($args['to'])) {
             $to = $emails(array_filter([$m->replyTo() ?? $m->from()]));
@@ -215,7 +213,7 @@ final class Outbox
             }
             $args['to'] = $to;
             if (!empty($args['reply_all']) && !isset($args['cc'])) {
-                $exclude = array_map('strtolower', array_merge($to, $own));
+                $exclude = array_map('strtolower', $to); // the mailbox's own addresses are left out by $emails already
                 $args['cc'] = array_values(array_unique(array_filter(
                     array_merge($emails($m->to()), $emails($m->cc())),
                     fn ($e) => !in_array(strtolower($e), $exclude, true),
@@ -233,7 +231,7 @@ final class Outbox
         }
         $c = $this->compose($acc, $args);
         // What was sent to the instruction address stays between the instructors and the agent.
-        $c['instruction_source'] = ($c['instruction_source'] ?? false) || Instructions::addressedTo($acc, $m->head());
+        $c['instruction_source'] = Instructions::addressedTo($acc, $m->head());
 
         if (!$forward) {
             $ids = Mime::messageIds($h['message-id'] ?? '');
@@ -282,8 +280,10 @@ final class Outbox
             $c = ['html' => null, 'inline' => []] + $c;
         }
         $recipients = array_merge($c['to'], $c['cc'], $c['bcc']);
-        $outsiders = array_filter($recipients, fn ($r) => !Instructions::isInstructor($acc, $r));
-        if (($c['instruction_source'] ?? false) && $outsiders !== []) {
+        $outsiders = Instructions::outsiders($acc, $recipients);
+        // From an e-mail to the instruction address: quoted or forwarded (composeRelated()), or one of its files (MailService::file()).
+        $fromInstruction = ($c['instruction_source'] ?? false) || in_array(true, array_column($c['attachments'], 'instruction'), true);
+        if ($fromInstruction && $outsiders !== []) {
             throw new UserError('This e-mail passes on text or files of an e-mail to the instruction address, which only instructors may see, to '
                 . implode(', ', $outsiders) . '. Write a new e-mail with only what they need to know.');
         }
@@ -299,7 +299,7 @@ final class Outbox
     private function deliver(array $acc, string $message, array $recipients, ?array $draft = null): array
     {
         $recipients = array_values(array_unique(array_map('strtolower', $recipients)));
-        if (Instructions::sender($acc, $recipients) === $acc['email'] && ($leak = Instructions::leak($acc, $message)) !== null) {
+        if (Instructions::outsiders($acc, $recipients) !== [] && ($leak = Instructions::leak($acc, $message)) !== null) {
             throw new UserError($leak);
         }
         if ($this->guard !== null) {
@@ -351,13 +351,14 @@ final class Outbox
     {
         $from = SenderCheck::from(self::head($message));
         $from = $from !== null && Instructions::isOwn($acc, $from) ? $from : $acc['email'];
-        $r = Smtp::send(Instructions::smtp($acc, $from), $from, $recipients, Mime::withoutBcc($message));
+        $wire = Mime::withoutBcc($message);
+        $r = Smtp::send(Instructions::smtp($acc, $from), $from, $recipients, $wire);
         $r = ['account' => $acc['email']] + ($from !== $acc['email'] ? ['sent_from' => $from] : []) + $r;
         if ($r['sent'] !== true) {
             return $r;
         }
         $this->guard?->recordSent($acc['email'], $recipients);
-        $r += $this->sendCopies($acc, $message, $recipients);
+        $r += $this->sendCopies($acc, $wire, $from, $recipients);
         if (!$acc['save_sent']) {
             return $r + ['saved_to_sent' => 'by_provider'];
         }
@@ -377,21 +378,20 @@ final class Outbox
      * Sends the instructors chosen for copies (who did not get the e-mail itself) a copy of an e-mail that went out: a new e-mail
      * from the instruction address with the original attached as it was sent, so a reply reaches nobody else. Copies do not count
      * against the hourly limit and are not filed in Sent.
+     * @param string $sent the e-mail as it was sent (without Bcc), $sender the address it went out from
      */
-    private function sendCopies(array $acc, string $message, array $recipients): array
+    private function sendCopies(array $acc, string $sent, string $sender, array $recipients): array
     {
-        $to = Instructions::active($acc) ? array_values(array_diff($acc['agent']['copies'], $recipients)) : [];
+        $to = Instructions::copiesFor($acc, $recipients);
         if ($to === []) {
             return [];
         }
         $from = $acc['agent']['address'];
         $lang = $acc['language'];
-        $head = self::head($message);
-        $subject = trim((string) preg_replace('/\s+/u', ' ', Mime::decodeHeader(Mime::parseHeaders($head)['subject'] ?? '')));
-        $sender = SenderCheck::from($head) ?? $acc['email'];
+        $subject = trim((string) preg_replace('/\s+/u', ' ', Mime::decodeHeader(Mime::parseHeaders(self::head($sent))['subject'] ?? '')));
         $body = sprintf(I18n::t($lang, 'copy.body'), $sender, implode(', ', $recipients), date(DATE_RFC2822));
         $c = ['to' => $to, 'cc' => [], 'bcc' => [], 'subject' => I18n::t($lang, 'copy.prefix') . $subject, 'body' => $body, 'html' => null,
-            'attachments' => [['name' => Mime::safeFilename(($subject !== '' ? $subject : 'e-mail') . '.eml'), 'mime' => 'message/rfc822', 'data' => Mime::withoutBcc($message)]]];
+            'attachments' => [['name' => Mime::safeFilename(($subject !== '' ? $subject : 'e-mail') . '.eml'), 'mime' => 'message/rfc822', 'data' => $sent]]];
         try {
             $raw = Mime::build($from, $acc['name'], $c);
         } catch (UserError) { // too large to attach
@@ -431,7 +431,7 @@ final class Outbox
             $name = is_string($att['filename'] ?? null) && $att['filename'] !== '' ? $att['filename'] : null;
             $mime = null;
             $unconfirmed = false; // a file taken from an e-mail that has its attachments closed is passed on unread
-            $instruction = false; // a file taken from an e-mail to the instruction address
+            $instruction = false; // a file taken from an e-mail to the instruction address (see MailService::file())
             if (isset($att['content_base64'])) {
                 $data = base64_decode(preg_replace('/\s+/', '', (string) $att['content_base64']) ?? '', true);
                 if ($data === false) {
@@ -451,7 +451,7 @@ final class Outbox
                     throw new UserError($label . '.filename must keep the ending of ' . $p['name'] . ' in this mailbox');
                 }
                 $unconfirmed = $p['unconfirmed'];
-                $instruction = Instructions::addressedTo($src, $m->head());
+                $instruction = $p['instruction'];
                 $data = $p['data'];
                 $name ??= $p['name'];
                 $mime = $p['mime'];

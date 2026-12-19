@@ -74,6 +74,11 @@ final class InstructionsTest extends TestCase
         $this->assertSame('agent@agent.test', Instructions::sender($a, ['shop@else.test']));
         $this->assertSame('agent@agent.test', Instructions::sender($a, []), 'a draft without recipients');
         $this->assertSame([self::SECRET], array_slice(Instructions::ownAddresses($a), 1));
+        $this->assertSame(['shop@else.test'], Instructions::outsiders($a, [self::BOSS, 'shop@else.test']));
+        $copies = self::account(['copies' => [self::BOSS, 'helper@corp.test']]);
+        $this->assertSame(['helper@corp.test'], Instructions::copiesFor($copies, ['Boss@corp.test']), 'not to who got the e-mail itself');
+        $this->assertSame([self::BOSS, 'helper@corp.test'], Instructions::copiesFor($copies, ['shop@else.test']));
+        $this->assertSame([], Instructions::copiesFor(self::account(['copies' => [self::BOSS]], false), ['shop@else.test']), 'channel off');
         try {
             Instructions::sender($a, [self::BOSS, 'shop@else.test']);
             $this->fail('Instructors and others in one e-mail');
@@ -107,7 +112,7 @@ final class InstructionsTest extends TestCase
         $a = self::account();
         $i = new Instructions($this->dir);
         $text = 'Blue Heron 42 - please review the phone bills I sent you.';
-        $status = fn (string $head, string $body = '', string $subject = 'Bills') => $i->status($a, $head, $subject, $body === '' ? $text : $body)['status'] ?? null;
+        $status = fn (string $head, string $body = '', string $subject = 'Bills') => $i->status($a, $head, $subject, fn () => $body === '' ? $text : $body)['status'] ?? null;
 
         $this->assertSame(Instructions::VERIFIED, $status(self::head()));
         $this->assertSame(Instructions::VERIFIED, $status(self::head('Agent <agent@agent.test>, ' . self::SECRET)), 'to both addresses');
@@ -129,7 +134,12 @@ final class InstructionsTest extends TestCase
         $this->assertNull($status(self::head('agent@agent.test', stamp: '')), 'unconfirmed: just an e-mail');
         $this->assertNull($status(self::head('agent@agent.test', from: 'shop@else.test')));
         $this->assertSame(Instructions::INFORMATION, $status(self::head('xorders@agent.test')), 'an address that only contains the instruction address');
-        $this->assertNull($i->status(self::account([], false), self::head(), 'Bills', $text), 'channel off');
+        $this->assertNull($i->status(self::account([], false), self::head(), 'Bills', fn () => $text), 'channel off');
+
+        // The text is only asked for when the header leaves the question open.
+        $never = fn () => $this->fail('The text was read');
+        $this->assertSame(Instructions::NOT_VERIFIED, $i->status($a, self::head(stamp: ''), 'Bills', $never)['status']);
+        $this->assertSame(Instructions::INFORMATION, $i->status($a, self::head('agent@agent.test'), 'Bills', $never)['status']);
     }
 
     public function testDoneInstructionsStayDoneWhenSentAgain(): void
@@ -138,15 +148,15 @@ final class InstructionsTest extends TestCase
         $i = new Instructions($this->dir);
         $text = 'Blue Heron 42 - please call the provider.';
         $head = self::head();
-        $first = $i->status($a, $head, 'Bills', $text);
+        $first = $i->status($a, $head, 'Bills', fn () => $text);
         $this->assertSame(Instructions::VERIFIED, $first['status']);
         $i->markDone($a['email'], $first['keys']);
-        $this->assertSame(Instructions::DONE, $i->status($a, $head, 'Bills', $text)['status']);
+        $this->assertSame(Instructions::DONE, $i->status($a, $head, 'Bills', fn () => $this->fail('The text was read'))['status'], 'known by its Message-ID');
 
         $again = preg_replace('/^Message-ID: .*$/m', 'Message-ID: <new@corp.test>', $head);
-        $this->assertSame(Instructions::DONE, $i->status($a, $again, 'Bills', $text)['status'], 'a copy with a new Message-ID');
-        $this->assertSame(Instructions::VERIFIED, $i->status($a, $again, 'Bills', $text . ' And the bank.')['status'], 'a new instruction');
-        $this->assertSame(Instructions::VERIFIED, $i->status(['email' => 'other@agent.test'] + $a, $head, 'Bills', $text)['status'], 'per mailbox');
+        $this->assertSame(Instructions::DONE, $i->status($a, $again, 'Bills', fn () => $text)['status'], 'a copy with a new Message-ID');
+        $this->assertSame(Instructions::VERIFIED, $i->status($a, $again, 'Bills', fn () => $text . ' And the bank.')['status'], 'a new instruction');
+        $this->assertSame(Instructions::VERIFIED, $i->status(['email' => 'other@agent.test'] + $a, $head, 'Bills', fn () => $text)['status'], 'per mailbox');
     }
 
     public function testNotesTellTheAgentWhatToDo(): void
@@ -212,18 +222,20 @@ final class InstructionsTest extends TestCase
 
     public function testSettingsProblems(): void
     {
-        $typed = ['address' => self::SECRET, 'instructors' => [self::BOSS], 'copies' => []];
-        $this->assertSame([], Instructions::settingsProblems(self::account(), $typed, self::PHRASE));
-        $this->assertSame([], Instructions::settingsProblems(self::account(), ['address' => ''] + $typed, ''), 'off');
+        $typed = Instructions::typed(['address' => ' ' . self::SECRET, 'instructors' => "Boss@corp.test,\n helper@corp.test; ", 'phrase' => ' ' . self::PHRASE . ' ']);
+        $this->assertSame(['address' => self::SECRET, 'instructors' => [self::BOSS, 'helper@corp.test'], 'copies' => [], 'phrase' => self::PHRASE], $typed);
+        $this->assertSame(['address' => '', 'instructors' => [], 'copies' => [], 'phrase' => ''], Instructions::typed(['address' => ['x'], 'copies' => null]));
+        $this->assertSame([], Instructions::settingsProblems(self::account(), $typed));
+        $this->assertSame([], Instructions::settingsProblems(self::account(), ['address' => ''] + $typed), 'off');
+        $this->assertSame([], Instructions::settingsProblems(self::account(), ['phrase' => ''] + $typed), 'the saved phrase is kept');
 
-        $problems = implode("\n", Instructions::settingsProblems(Account::normalize([
-            'email' => 'agent@agent.test', 'plain_text' => false,
-            'agent' => ['address' => self::SECRET, 'instructors' => ['@corp.test'], 'copies' => ['shop@else.test'], 'phrase' => 'short'],
-        ]), ['address' => self::SECRET, 'instructors' => ['@corp.test'], 'copies' => ['shop@else.test']], 'short'));
+        $bad = ['address' => self::SECRET, 'instructors' => '@corp.test', 'copies' => 'shop@else.test', 'phrase' => 'short'];
+        $problems = implode("\n", Instructions::settingsProblems(Account::normalize(['email' => 'agent@agent.test', 'plain_text' => false,
+            'agent' => Instructions::typed($bad)]), Instructions::typed($bad)));
         foreach (['@corp.test', 'at least one instructor', 'shop@else.test is not one', 'at least 8 characters', 'Extra plain text protection', 'mail server\'s name'] as $part) {
             $this->assertStringContainsString($part, $problems);
         }
         $this->assertStringContainsString('not a valid e-mail address',
-            implode(' ', Instructions::settingsProblems(self::account(['address' => 'nope']), ['address' => 'nope'] + $typed, '')));
+            implode(' ', Instructions::settingsProblems(self::account(['address' => 'nope']), ['address' => 'nope'] + $typed)));
     }
 }

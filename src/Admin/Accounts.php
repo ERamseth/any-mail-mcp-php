@@ -30,10 +30,6 @@ final class Accounts
     private const DRAFT = 'account_draft';
 
     private readonly Crypto $crypto;
-    /** The instruction channel fields as typed in the last fromPost(), for Instructions::settingsProblems(). */
-    private array $typedAgent = ['address' => '', 'instructors' => [], 'copies' => []];
-    private string $typedPhrase = '';
-
     public function __construct(private readonly Ui $ui)
     {
         $this->crypto = new Crypto($ui->cfg->dataDir);
@@ -114,7 +110,7 @@ final class Accounts
         }
         $acc = $this->fromPost($base);
         $this->refuseIfAddedMeanwhile($stored, $acc['email']);
-        $notice = array_map(fn ($m) => ['err', $m], array_merge($this->validate($acc), Instructions::settingsProblems($acc, $this->typedAgent, $this->typedPhrase)));
+        $notice = array_map(fn ($m) => ['err', $m], array_merge($this->validate($acc), Instructions::settingsProblems($acc, Instructions::typed($this->postedAgent()))));
         if ($notice === []) {
             [$ok, $notice, $inbox, $imapError] = $this->connectionTest($acc);
             if (!$ok && $this->ui->post('save_anyway') === '') {
@@ -226,19 +222,23 @@ final class Accounts
             'max_bulk' => (int) ($safety['max_bulk'] ?? 50),
             'auth_server' => is_string($safety['auth_server'] ?? null) ? $safety['auth_server'] : '',
         ];
-        $agent = is_array($_POST['agent'] ?? null) ? $_POST['agent'] : [];
+        $agent = $this->postedAgent();
+        $typed = Instructions::typed($agent);
         $text = fn (string $f) => is_string($agent[$f] ?? null) ? trim($agent[$f]) : '';
-        $list = fn (string $f) => preg_split('/[\s,;]+/', $text($f), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $this->typedAgent = ['address' => $text('address'), 'instructors' => $list('instructors'), 'copies' => $list('copies')];
-        $this->typedPhrase = $text('phrase');
-        $acc['agent'] = $this->typedAgent + [
+        $acc['agent'] = [
             // Like passwords: never shown again, an empty field keeps it.
-            'phrase' => $this->typedPhrase !== '' ? $this->crypto->encrypt($this->typedPhrase) : $base['agent']['phrase'],
+            'phrase' => $typed['phrase'] !== '' ? $this->crypto->encrypt($typed['phrase']) : $base['agent']['phrase'],
             'smtp_username' => $text('smtp_username'),
             'smtp_password' => $text('smtp_username') === '' ? ''
                 : ($text('smtp_password') !== '' ? $this->crypto->encrypt((string) $agent['smtp_password']) : $base['agent']['smtp_password']),
-        ];
+        ] + $typed;
         return Account::normalize($acc);
+    }
+
+    /** The posted fields of "Instructions by e-mail". */
+    private function postedAgent(): array
+    {
+        return is_array($_POST['agent'] ?? null) ? $_POST['agent'] : [];
     }
 
     /** @return list<string> */

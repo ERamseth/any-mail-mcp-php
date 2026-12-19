@@ -111,7 +111,7 @@ final class Account
     public static function trusts(array $acc, string $address): bool
     {
         $address = strtolower($address);
-        if (substr_count($address, '@') !== 1 || strpbrk($address, '%!"\\') !== false) {
+        if (self::routed($address)) {
             return false;
         }
         if (Mail\Instructions::isInstructor($acc, $address)) {
@@ -138,10 +138,16 @@ final class Account
         return $a;
     }
 
-    /** A single address without routing in the part before the @ (see trusts()). */
+    /** A single valid address without routing in the part before the @. */
     private static function plainAddress(string $address): bool
     {
-        return filter_var($address, FILTER_VALIDATE_EMAIL) !== false && substr_count($address, '@') === 1 && strpbrk($address, '%!"\\') === false;
+        return filter_var($address, FILTER_VALIDATE_EMAIL) !== false && !self::routed($address);
+    }
+
+    /** Whether an address has no single @, or routing in the part before it (see trusts()). */
+    private static function routed(string $address): bool
+    {
+        return substr_count($address, '@') !== 1 || strpbrk($address, '%!"\\') !== false;
     }
 
     public static function requirePermission(array $a, string $permission): void

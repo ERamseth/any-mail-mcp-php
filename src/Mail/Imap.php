@@ -31,6 +31,9 @@ final class Imap
     /** Larger text parts are not read, and not more than this in total per message. */
     private const MAX_TEXT_BYTES = 4_000_000;
 
+    /** The search filters that take words to look for (see search()). */
+    public const TEXT_FILTERS = ['from', 'to', 'cc', 'subject', 'text', 'body'];
+
     private ?Mailbox $mailbox = null;
     private ?array $folderCache = null;
     /** @var array<string, FolderInterface> folders already looked up on the server, by UTF-8 name */
@@ -266,7 +269,7 @@ final class Imap
     public function search(string $folder, array $f): array
     {
         $q = $this->folder($folder)->messages();
-        foreach (['from', 'to', 'cc', 'subject', 'text', 'body'] as $k) {
+        foreach (self::TEXT_FILTERS as $k) {
             if (isset($f[$k]) && $f[$k] !== '') {
                 $q->{$k}((string) $f[$k]);
             }
@@ -483,20 +486,27 @@ final class Imap
     }
 
     /**
-     * Several complete messages as text, in one request; UIDs that no longer exist are left out.
-     * @return array<int, string> by UID
+     * Complete messages as text, one after the other; UIDs that no longer exist are left out. They are fetched a few megabytes
+     * at a time, so that many large messages never sit in memory together.
+     * @return \Generator<int, string> by UID
      */
-    public function raws(string $folder, array $uids): array
+    public function raws(string $folder, array $uids, int $bytesAtOnce = 4_000_000): \Generator
     {
-        if ($uids === []) {
-            return [];
+        $batch = [];
+        $bytes = 0;
+        $sizes = array_map(fn (MessageInterface $m) => (int) $m->size(), $this->fetchMany($folder, $uids, false));
+        foreach (array_keys($sizes) as $i => $uid) {
+            $batch[] = $uid;
+            $bytes += $sizes[$uid];
+            if ($bytes < $bytesAtOnce && $i < count($sizes) - 1) {
+                continue;
+            }
+            foreach ($this->query($folder)->withHeaders()->withBody()->byUids($batch) as $m) {
+                yield $m->uid() => (string) $m;
+            }
+            $batch = [];
+            $bytes = 0;
         }
-        $this->folder($folder)->select();
-        $by = [];
-        foreach ($this->query($folder)->withHeaders()->withBody()->byUids($uids) as $m) {
-            $by[$m->uid()] = (string) $m;
-        }
-        return $by;
     }
 
     /** @param array<string, bool> $flags seen/flagged/answered => set or clear */

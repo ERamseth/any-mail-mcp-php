@@ -158,16 +158,13 @@ switch ($cmd) {
     case 'instruction-channel':
         $a = $cfg->account($argv[2] ?? '');
         $ag = $a['agent'];
-        echo "Instructions by e-mail for {$a['email']}. Leave the address empty to switch it off.\n";
-        $address = $ask('Instruction address', $ag['address']);
-        $list = fn (string $v) => preg_split('/[\s,;]+/', $v, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $typed = ['address' => $address, 'instructors' => [], 'copies' => []];
-        $phrase = '';
-        $new = ['address' => $address] + $ag;
-        if ($address !== '') {
-            $typed['instructors'] = $list($ask('Instructors (full addresses, comma-separated)', implode(',', $ag['instructors'])));
-            $typed['copies'] = $list($ask('Copy of every sent e-mail to (instructors, comma-separated; "-" for none)', implode(',', $ag['copies']) ?: '-'));
-            $typed['copies'] = $typed['copies'] === ['-'] ? [] : $typed['copies'];
+        echo "Instructions by e-mail for {$a['email']}.\n";
+        $address = $ask('Instruction address ("-" switches it off)', $ag['address']);
+        $input = ['address' => $address === '-' ? '' : $address];
+        if ($input['address'] !== '') {
+            $input['instructors'] = $ask('Instructors (full addresses, comma-separated)', implode(',', $ag['instructors']));
+            $copies = $ask('Copy of every sent e-mail to (instructors, comma-separated; "-" for none)', implode(',', $ag['copies']) ?: '-');
+            $input['copies'] = $copies === '-' ? '' : $copies;
             // Both are needed; the web form has them under "Safety rules".
             if (!$a['plain_text'] && $yes('It needs "Extra plain text protection", which is off for this mailbox. Turn it on?')) {
                 $a['plain_text'] = true;
@@ -175,12 +172,13 @@ switch ($cmd) {
             if ($a['safety']['auth_server'] === '') {
                 $a['safety']['auth_server'] = $ask('Your mail server\'s name in its sender check (Authentication-Results header, e.g. mx.example.com)');
             }
-            $phrase = trim($secret('Secret phrase (upper and lower case count' . ($ag['phrase'] !== '' ? '; empty keeps the saved one' : '') . ')'));
-            $new = ['address' => $address, 'instructors' => $typed['instructors'], 'copies' => $typed['copies'],
-                'phrase' => $phrase !== '' ? $crypto->encrypt($phrase) : $ag['phrase']] + $ag;
+            $input['phrase'] = $secret('Secret phrase (upper and lower case count' . ($ag['phrase'] !== '' ? '; empty keeps the saved one' : '') . ')');
         }
+        $typed = Instructions::typed($input);
+        $address = $typed['address'];
+        $new = ['phrase' => $typed['phrase'] !== '' ? $crypto->encrypt($typed['phrase']) : $ag['phrase']] + ($address !== '' ? $typed : ['address' => '']) + $ag;
         $check = Account::normalize(['agent' => $new] + $a);
-        if (($problems = Instructions::settingsProblems($check, $typed, $phrase)) !== []) {
+        if (($problems = Instructions::settingsProblems($check, $typed)) !== []) {
             fwrite(STDERR, "Not saved:\n- " . implode("\n- ", $problems) . "\n");
             exit(1);
         }

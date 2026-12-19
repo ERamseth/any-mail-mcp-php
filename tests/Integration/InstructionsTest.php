@@ -240,6 +240,23 @@ final class InstructionsTest extends TestCase
         $this->assertSame([$jeans, $order], $hits(['text' => 'e']), 'a letter that is not only in the phrase');
     }
 
+    public function testErrorMessagesDoNotGiveThePhraseAway(): void
+    {
+        $uid = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Numbers', '', extra: "Content-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n"
+            . "--b1\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSee the file.\r\n"
+            . "--b1\r\nContent-Type: text/csv; name=\"Blue Heron 42.csv\"\r\nContent-Disposition: attachment; filename=\"Blue Heron 42.csv\"\r\n\r\na,b\r\n--b1--\r\n"));
+        $ai = $this->ai();
+        $file = $ai->call('read_message', ['account' => self::A, 'uid' => $uid])['attachments'][0];
+        $this->assertSame('[phrase removed].csv', $file['name']);
+        try {
+            $ai->call('send_message', ['account' => self::A, 'to' => self::BOSS, 'subject' => 'Back to you', 'body' => 'Here.',
+                'attachments' => [['uid' => $uid, 'section' => $file['section'], 'filename' => 'numbers.txt']]]);
+            $this->fail('A file may not change its ending');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('must keep the ending of [phrase removed].csv', $e->getMessage());
+        }
+    }
+
     public function testWithoutTheChannelNothingChanges(): void
     {
         $acc = $this->cfg->get('accounts');

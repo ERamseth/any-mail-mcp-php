@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace AnyMailMcp;
 
+use AnyMailMcp\Mail\Instructions;
 use AnyMailMcp\Mail\Outbox;
 use Throwable;
 
@@ -96,8 +97,9 @@ final class McpServer
             return self::toolError($e->getMessage());
         } catch (Throwable $e) {
             error_log('any-mail-mcp: ' . $name . ': ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-            $this->logCall($name, $args, null, self::short($e));
-            return self::toolError('Internal error while running ' . $name . ' (' . self::short($e) . ')');
+            $short = Instructions::redact($this->tools->mail()->phrases(), self::short($e));
+            $this->logCall($name, $args, null, $short);
+            return self::toolError('Internal error while running ' . $name . ' (' . $short . ')');
         }
         $failure = Outbox::failure($r);
         $this->logCall($name, $args, $r, $failure);

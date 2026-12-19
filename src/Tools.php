@@ -54,7 +54,7 @@ final class Tools
 
     public function list(): array
     {
-        $channel = isset($this->mail) && $this->mail->hasInstructionChannel(); // the catalogue alone is also read without a mail service
+        $channel = $this->mail->hasInstructionChannel();
         $untrusted = $channel ? self::UNTRUSTED_EXCEPT : self::UNTRUSTED;
         $s = fn (string $d = '') => ['type' => 'string'] + ($d !== '' ? ['description' => $d] : []);
         $i = fn (string $d = '') => ['type' => 'integer', 'minimum' => 1] + ($d !== '' ? ['description' => $d] : []);
@@ -179,8 +179,13 @@ final class Tools
         if ($name === 'list_accounts') {
             return $this->mail->listAccounts();
         }
-        // The phrases of instruction channels are cut from everything the AI gets (see Instructions).
-        return Instructions::redact($this->mail->phrases(), $this->callAccount($name, $args));
+        // The phrases of instruction channels are cut from everything the AI gets (see Instructions), error messages included:
+        // some quote the e-mail, a file name for example.
+        try {
+            return Instructions::redact($this->mail->phrases(), $this->callAccount($name, $args));
+        } catch (UserError $e) {
+            throw new UserError(Instructions::redact($this->mail->phrases(), $e->getMessage()), 0, $e);
+        }
     }
 
     private function callAccount(string $name, array $args): array
@@ -313,7 +318,7 @@ final class Tools
 
     private function filters(array $a): array
     {
-        $f = array_intersect_key($a, array_flip(['from', 'to', 'cc', 'subject', 'text', 'body', 'unseen', 'flagged', 'answered']));
+        $f = array_intersect_key($a, array_flip([...Imap::TEXT_FILTERS, 'unseen', 'flagged', 'answered']));
         foreach (['since', 'before'] as $k) {
             if (isset($a[$k])) {
                 $d = \DateTimeImmutable::createFromFormat('!Y-m-d', (string) $a[$k]);

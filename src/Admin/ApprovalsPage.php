@@ -44,9 +44,14 @@ final class ApprovalsPage
             $ui->redirect('/admin/approvals');
         }
         $items = $queue->list($ui->isAdmin() ? null : $ui->userId());
-        // Instructors who get a copy of every e-mail of a mailbox (see Mail\Instructions), by mailbox.
-        $copies = array_map(fn ($a) => Instructions::active($a) ? $a['agent']['copies'] : [], $ui->cfg->accounts());
-        $ui->page('Approvals', 'approvals', ['items' => $items, 'names' => $ui->userNames(), 'copies' => $copies]);
+        // The instructors who get a copy of each e-mail once it is sent (see Mail\Instructions::copiesFor()).
+        $accounts = $ui->cfg->accounts();
+        foreach ($items as &$it) {
+            $acc = $accounts[$it['account']] ?? null;
+            $it['copies'] = $acc !== null && $it['kind'] === 'send' ? Instructions::copiesFor($acc, $it['recipients'] ?? []) : [];
+        }
+        unset($it);
+        $ui->page('Approvals', 'approvals', ['items' => $items, 'names' => $ui->userNames()]);
     }
 
     private function run(array $item, Approvals $queue): void

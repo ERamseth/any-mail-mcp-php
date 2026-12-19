@@ -1,4 +1,4 @@
-<?php /** @var list<array> $items @var array<string, string> $names @var array<string, list<string>> $copies @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $ago */
+<?php /** @var list<array> $items @var array<string, string> $names @var AnyMailMcp\Admin\Ui $ui @var Closure $e @var Closure $ago */
 $kb = fn (int $b) => $b >= 1048576 ? round($b / 1048576, 1) . ' MB' : max(1, (int) round($b / 1024)) . ' KB';
 ?>
 <p class="muted">Claude or ChatGPT wanted to do these things, but a safety rule of the mailbox asks a person first.
@@ -20,8 +20,8 @@ $kb = fn (int $b) => $b >= 1048576 ? round($b / 1048576, 1) . ' MB' : max(1, (in
       <?php foreach (['to' => 'To', 'cc' => 'Cc', 'bcc' => 'Bcc'] as $k => $label): if (($s[$k] ?? []) === []) { continue; } ?>
       <tr><th><?= $label ?></th><td><?php foreach ($s[$k] as $addr): ?><span class="addr<?= in_array(strtolower($addr), $new, true) ? ' new' : '' ?>"><?= $e($addr) ?><?= in_array(strtolower($addr), $new, true) ? ' <i>new</i>' : '' ?></span> <?php endforeach ?></td></tr>
       <?php endforeach ?>
-      <?php $copy = array_diff($copies[$it['account']] ?? [], array_map('strtolower', $it['recipients'] ?? [])); if ($copy !== []): ?>
-      <tr><th>Copy</th><td><?= $e(implode(', ', $copy)) ?> <span class="muted">(a separate e-mail from the instruction address)</span></td></tr>
+      <?php if ($it['copies'] !== []): ?>
+      <tr><th>Copy</th><td><?= $e(implode(', ', $it['copies'])) ?> <span class="muted">(a separate e-mail from the instruction address)</span></td></tr>
       <?php endif ?>
       <tr><th>Subject</th><td><?= $e($s['subject']) ?></td></tr>
       <?php if ($s['attachments'] !== []): ?>
