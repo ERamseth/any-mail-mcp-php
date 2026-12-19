@@ -232,6 +232,7 @@ final class Accounts
             'smtp_username' => $text('smtp_username'),
             'smtp_password' => $text('smtp_username') === '' ? ''
                 : ($text('smtp_password') !== '' ? $this->crypto->encrypt((string) $agent['smtp_password']) : $base['agent']['smtp_password']),
+            'instructed_only' => isset($agent['instructed_only']),
         ] + $typed;
         return Account::normalize($acc);
     }

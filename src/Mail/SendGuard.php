@@ -31,9 +31,10 @@ final class SendGuard
     private array $reserved = [];
     /** account => [timestamp, number of messages] that the last reserveBulk() counted */
     private array $bulk = [];
-    /** What the action of this request names as its instruction: the UID given, and the open instruction found there (see instructedBy()). */
+    /** The UID the tool call at hand names as its instruction (see instructedBy()). */
     private ?int $named = null;
-    private ?array $instruction = null;
+    /** The open instruction found there (MailService::instruction()), null if there is none; false until it is looked up. */
+    private array|false|null $instruction = false;
 
     private readonly FileStore $known;
 
@@ -48,14 +49,13 @@ final class SendGuard
     }
 
     /**
-     * The instruction the action of this request carries out, for a mailbox that acts on instructions only.
-     * @param ?int $named the UID the agent gave, if any
-     * @param ?array $instruction the open instruction found there (see MailService::instruction()), null if there is none
+     * The instruction the tool call at hand carries out, for a mailbox that acts on instructions only: its UID in INBOX as the
+     * agent gave it, or null. Set for every call, so that none goes by the instruction of the one before.
      */
-    public function instructedBy(?int $named, ?array $instruction): void
+    public function instructedBy(?int $uid): void
     {
-        $this->named = $named;
-        $this->instruction = $instruction;
+        $this->named = $uid;
+        $this->instruction = false;
     }
 
     /**
@@ -68,19 +68,26 @@ final class SendGuard
         if (!Instructions::instructedOnly($acc)) {
             return null;
         }
-        $outsiders = $recipients === null ? null : Instructions::outsiders($acc, $recipients);
-        if ($outsiders === []) {
+        $outsiders = Instructions::outsiders($acc, $recipients ?? []);
+        if ($recipients !== null && $outsiders === []) {
             return null;
         }
-        if ($this->instruction === null) {
+        // Looked up only now: most e-mails of an agent go to its instructors, and the look-up reads the e-mail.
+        if ($this->instruction === false) {
+            $this->instruction = $this->named === null ? null : $this->mail->instruction($acc, $this->named);
+        }
+        $instruction = $this->instruction;
+        if ($instruction === null) {
             $what = $recipients === null ? 'this' : 'this e-mail';
             return $this->named === null
                 ? 'No instruction asks for ' . $what . ', and this mailbox acts on instructions only.'
                 : 'Message ' . $this->named . ' in INBOX is no open verified instruction, so nothing asks for ' . $what . '.';
         }
-        $others = array_values(array_filter((array) $outsiders,
-            fn ($r) => !Account::trusts($acc, $r) && !in_array($r, $this->instruction['people'], true)));
-        return $others === [] ? null : 'The instruction "' . $this->instruction['subject'] . '" (message ' . $this->instruction['uid']
+        $others = array_filter($outsiders, fn ($r) => !Account::trusts($acc, $r) && !in_array($r, $instruction['people'], true));
+        if ($others !== []) { // the people of its conversation take a search, so they are asked for last
+            $others = array_diff($others, $instruction['conversation']());
+        }
+        return $others === [] ? null : 'The instruction "' . $instruction['subject'] . '" (message ' . $this->named
             . ') does not name ' . implode(', ', $others) . ', and this mailbox acts on instructions only.';
     }
 

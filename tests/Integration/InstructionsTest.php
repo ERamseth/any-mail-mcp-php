@@ -452,6 +452,20 @@ final class InstructionsTest extends TestCase
         $this->assertNotContains($order, $list('ph'));
     }
 
+    public function testEachOpenInstructionIsListedWithItsOwnText(): void
+    {
+        $toner = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Toner', 'Blue Heron 42 - order toner.'));
+        $noPhrase = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Lunch', 'No phrase in this one.'));
+        $paper = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Paper', 'Blue Heron 42 - order paper.'));
+        $list = $this->ai()->call('list_instructions', ['account' => self::A]);
+        $texts = array_column($list['instructions'], 'text', 'uid');
+        ksort($texts); // both arrived within the same second
+        $this->assertSame([$toner, $paper], array_keys($texts));
+        $this->assertStringContainsString('order toner', $texts[$toner]);
+        $this->assertStringContainsString('order paper', $texts[$paper]);
+        $this->assertSame([$noPhrase], array_column($list['could_not_verify'], 'uid'));
+    }
+
     /** With "act on instructions only", what an e-mail from someone else asks for waits for a person, unless an instruction asks for it too. */
     public function testActingOnInstructionsOnly(): void
     {
@@ -481,12 +495,24 @@ final class InstructionsTest extends TestCase
         $this->assertTrue($ai->call('reply_message', ['account' => self::A, 'uid' => $note, 'body' => 'Sure.', 'send' => true, 'instruction' => $order])['pending_approval'],
             'the outsider is no person of the instruction');
 
+        // The people of the instruction's conversation count too: who wrote the e-mail it answers, and who got a copy of it.
+        $plain = "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n";
+        TestEnv::append('alice', 'INBOX', "From: Frank <frank@other.test>\r\nTo: " . self::A . "\r\nCc: \"heidi@other.test\" <gina@other.test>\r\nSubject: Quote\r\nDate: "
+            . date(DATE_RFC2822) . "\r\nMessage-ID: <quote-1@other.test>\r\n" . $plain . "Can you send a quote?\r\n");
+        $answer = TestEnv::append('alice', 'INBOX', self::STAMP . 'From: Bob <' . self::BOSS . ">\r\nTo: " . self::SECRET . "\r\nSubject: Re: Quote\r\nDate: "
+            . date(DATE_RFC2822) . "\r\nMessage-ID: <quote-2@example.test>\r\nIn-Reply-To: <quote-1@other.test>\r\nReferences: <quote-1@other.test>\r\n"
+            . $plain . "Blue Heron 42 - please answer this one.\r\n");
+        $this->assertTrue($send('frank@other.test', $answer)['sent'], 'who wrote the e-mail the instruction answers');
+        $this->assertTrue($send('gina@other.test', $answer)['sent'], 'who got a copy of it');
+        $held($send('heidi@other.test', $answer), 'does not name heidi@other.test', 'an address that is only a name there');
+        $held($send('frank@other.test', $order), 'does not name frank@other.test', 'not for another instruction');
+
         // Moving and deleting need an instruction; which messages, the person who gave it decides.
         $held($ai->call('delete_messages', ['account' => self::A, 'uid' => $note]), 'No instruction asks for this', 'deleting');
         $held($ai->call('move_messages', ['account' => self::A, 'uid' => $note, 'target_folder' => 'Trash']), 'No instruction asks for this', 'moving');
         $this->assertSame([$note], array_column($ai->call('list_messages', ['account' => self::A, 'from' => 'mallory@other.test'])['messages'], 'uid'), 'nothing moved');
         $this->assertSame(1, $ai->call('move_messages', ['account' => self::A, 'uid' => $order, 'target_folder' => 'Trash', 'instruction' => $order])['moved']);
-        $this->assertCount(8, (new \AnyMailMcp\Approvals($this->dir))->list(), 'the person sees all that waits');
+        $this->assertCount(10, (new \AnyMailMcp\Approvals($this->dir))->list(), 'the person sees all that waits');
 
         // Without the setting, the instruction is not needed.
         $this->channel([], ['approval' => 'never']);

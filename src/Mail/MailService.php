@@ -292,8 +292,11 @@ final class MailService
         return $out;
     }
 
-    /** @param ?MessageInterface $m the message, if the caller has it already */
-    public function getThread(array $acc, string $folder, int $uid, bool $includeBodies, ?MessageInterface $m = null): array
+    /**
+     * @param ?MessageInterface $m the message, if the caller has it already
+     * @param ?list<string> $heads is given the headers of the e-mails of the conversation
+     */
+    public function getThread(array $acc, string $folder, int $uid, bool $includeBodies, ?MessageInterface $m = null, ?array &$heads = null): array
     {
         $im = $this->imap($acc);
         $m ??= $im->fetch($folder, $uid, false);
@@ -349,6 +352,7 @@ final class MailService
                         }
                     }
                     $found[$mid] = $s;
+                    $heads[] = $cm->head();
                     $depth[$mid] = count(array_diff($cids, [$mid]));
                 }
             } catch (UserError) {
@@ -502,26 +506,33 @@ final class MailService
     {
         $this->requireChannel($acc);
         $im = $this->imap($acc);
-        // Standing instructions stay open until they are done (see Instructions::status()): back to the oldest of them.
-        $since = min(time() - (Instructions::MAX_AGE_DAYS + 1) * 86400, ($this->instructions->oldestOpen($acc['email']) ?? PHP_INT_MAX) - 86400);
-        $since = (new \DateTimeImmutable())->setTimestamp($since);
         $address = $acc['agent']['address'];
-        $uids = array_values(array_unique(array_merge(
-            $im->search('INBOX', ['to' => $address, 'since' => $since]),
-            $im->search('INBOX', ['cc' => $address, 'since' => $since]),
-        )));
+        $find = fn (array $when) => array_merge($im->search('INBOX', ['to' => $address] + $when), $im->search('INBOX', ['cc' => $address] + $when));
+        $uids = $find(['since' => new \DateTimeImmutable('-' . (Instructions::MAX_AGE_DAYS + 1) . ' days')]);
+        // Standing instructions stay open until they are done (see Instructions::status()): the days they arrived in are looked
+        // at too, for them alone.
+        $at = fn (int $time) => (new \DateTimeImmutable())->setTimestamp($time);
+        $older = array_diff(array_merge(...array_map(fn ($span) => $find(['since' => $at($span[0]), 'before' => $at($span[1])]),
+            $this->instructions->olderSpans($acc['email']))), $uids);
+        $uids = array_values(array_unique(array_merge($uids, $older)));
         rsort($uids, SORT_NUMERIC);
         $open = $unverified = $seen = [];
+        $bodies = []; // by UID; only read for e-mails of confirmed instructors that are not done
         foreach (array_chunk(array_slice($uids, 0, Instructions::MAX_SCANNED), 200) as $chunk) {
             foreach ($im->fetchMany('INBOX', $chunk, false) as $uid => $m) {
-                $body = null; // only read for e-mails of confirmed instructors that are not done
-                $read = function () use (&$body, $im, $uid): array {
-                    return $body ??= $im->body($im->fetch('INBOX', $uid));
+                $read = function () use (&$bodies, $im, $uid): array {
+                    return $bodies[$uid] ??= $im->body($im->fetch('INBOX', $uid));
                 };
                 $status = $this->channelStatus($acc, $m, $read);
                 $kind = $status['status'] ?? null;
-                if (!in_array($kind, [Instructions::VERIFIED, Instructions::INSTRUCTOR_UNVERIFIED], true)) {
-                    continue; // not addressed to the instruction address after all (the search finds parts of addresses), not from a confirmed instructor, or done
+                if ($kind !== Instructions::VERIFIED) {
+                    unset($bodies[$uid]); // only the text of what is listed is needed again
+                }
+                if (!in_array($kind, [Instructions::VERIFIED, Instructions::INSTRUCTOR_UNVERIFIED], true)
+                    || ($kind !== Instructions::VERIFIED && in_array($uid, $older, true))) {
+                    // Not addressed to the instruction address after all (the search finds parts of addresses), not from a
+                    // confirmed instructor, done, or too old to be anything but a standing instruction.
+                    continue;
                 }
                 $content = $status['keys'][array_key_last($status['keys'])]; // the same for a copy sent again under another Message-ID
                 if (isset($seen[$content])) {
@@ -591,32 +602,28 @@ final class MailService
 
     /**
      * The open instruction at this UID in INBOX, for an action that names it in a mailbox that acts on instructions only (see
-     * SendGuard::instructedBy()); null if there is none.
-     * @return ?array{uid: int, subject: string, people: list<string>} people: see Instructions::instructionPeople()
+     * SendGuard::uninstructed()); null if there is none.
+     * @return ?array{subject: string, people: list<string>, conversation: \Closure(): list<string>} people: see
+     *         Instructions::instructionPeople(); conversation: gives those of its conversation, which takes a search
      */
     public function instruction(array $acc, int $uid): ?array
     {
-        if (!Instructions::active($acc)) {
-            return null;
-        }
         $im = $this->imap($acc);
         try {
             $m = $im->fetch('INBOX', $uid);
         } catch (UserError) {
             return null;
         }
-        $text = null;
-        $status = $this->channelStatus($acc, $m, function () use ($im, $m, &$text): array {
-            return $text = $im->body($m);
-        });
+        $status = $this->channelStatus($acc, $m, fn () => $im->body($m), $text);
         if (($status['status'] ?? null) !== Instructions::VERIFIED) {
             return null;
         }
-        $visible = Visible::body($text['text'], $text['html'], links: true)['text'];
-        $thread = $this->getThread($acc, 'INBOX', $uid, false, $m)['messages'];
-        return ['uid' => $uid, 'subject' => (string) Instructions::redact($this->phrases(), Visible::cleanText((string) $m->subject())[0]),
-            'people' => Instructions::instructionPeople($acc, $m->head(), $m->subject() . "\n" . $visible,
-                array_merge(array_column($thread, 'from'), array_column($thread, 'to')))];
+        return ['subject' => (string) Instructions::redact($this->phrases(), Visible::cleanText((string) $m->subject())[0]),
+            'people' => Instructions::instructionPeople($acc, $m->head(), $m->subject() . "\n" . $text),
+            'conversation' => function () use ($acc, $uid, $m): array {
+                $this->getThread($acc, 'INBOX', $uid, false, $m, $heads);
+                return Instructions::conversationPeople($acc, $heads ?? []);
+            }];
     }
 
     private function requireChannel(array $acc): void
@@ -629,12 +636,13 @@ final class MailService
     /**
      * What an e-mail is on the instruction channel (see Instructions::status()), judged by the text the AI gets of it.
      * @param \Closure(): array $body gives Imap::body() of the message; only called when the header does not settle it
+     * @param ?string $text is given the text it was judged by, if the text was read
      */
-    private function channelStatus(array $acc, MessageInterface $m, \Closure $body): ?array
+    private function channelStatus(array $acc, MessageInterface $m, \Closure $body, ?string &$text = null): ?array
     {
-        return $this->instructions->status($acc, $m->head(), (string) $m->subject(), function () use ($body): string {
+        return $this->instructions->status($acc, $m->head(), (string) $m->subject(), function () use ($body, &$text): string {
             $b = $body();
-            return Visible::body($b['text'], $b['html'], links: true)['text'];
+            return $text = Visible::body($b['text'], $b['html'], links: true)['text'];
         });
     }
 

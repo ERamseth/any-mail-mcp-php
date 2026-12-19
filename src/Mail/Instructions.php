@@ -73,7 +73,7 @@ final class Instructions
     private readonly FileStore $done;
     /** The done store as read in this request. */
     private ?array $doneRead = null;
-    /** Instructions seen while they were new, and not done yet: account => key => the e-mail's date. */
+    /** Instructions seen while they were new, and not done yet: account => content key (see status()) => the e-mail's date. */
     private readonly FileStore $open;
     private ?array $openRead = null;
 
@@ -117,15 +117,14 @@ final class Instructions
     /**
      * The channel settings as someone entered them in the admin form or on the command line: texts trimmed, the lists split at
      * spaces, commas and semicolons.
-     * @param array $input address, instructors, copies, phrase – each a text; instructed_only – true, or a ticked box ("1")
-     * @return array{address: string, instructors: list<string>, copies: list<string>, phrase: string, instructed_only: bool} the phrase in plain text
+     * @param array $input address, instructors, copies, phrase – each a text
+     * @return array{address: string, instructors: list<string>, copies: list<string>, phrase: string} the phrase in plain text
      */
     public static function typed(array $input): array
     {
         $text = fn (string $k) => is_string($input[$k] ?? null) ? trim($input[$k]) : '';
         $list = fn (string $k) => preg_split('/[\s,;]+/', strtolower($text($k)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        return ['address' => $text('address'), 'instructors' => $list('instructors'), 'copies' => $list('copies'), 'phrase' => $text('phrase'),
-            'instructed_only' => ($input['instructed_only'] ?? null) === true || $text('instructed_only') === '1'];
+        return ['address' => $text('address'), 'instructors' => $list('instructors'), 'copies' => $list('copies'), 'phrase' => $text('phrase')];
     }
 
     /**
@@ -459,6 +458,8 @@ final class Instructions
      * What an e-mail is for the agent, or null for an ordinary e-mail (information).
      * $acc must carry the decrypted phrase. $subject, and the text $text returns: as the agent would get them, before the phrase
      * is cut out. $text is only called when the header does not settle it, so that the body of most e-mails is never fetched.
+     * A verified instruction that is new is remembered as open here (remember()): this is the one place that knows it was seen
+     * while it was new, whichever tool looked.
      * @param \Closure(): string $text
      * @return ?array{status: string, from: ?string, reason?: string, keys: list<string>} keys: what to mark done (see markDone());
      *         empty for what cannot be marked
@@ -491,7 +492,7 @@ final class Instructions
             return ['status' => self::DONE, 'from' => $from, 'keys' => $keys];
         }
         $text = $text();
-        $keys[] = 'c:' . hash('sha256', implode("\0", [$from, trim((string) ($h['date'] ?? '')), $subject, trim((string) preg_replace('/\s+/u', ' ', $text))]));
+        $keys[] = $content = 'c:' . hash('sha256', implode("\0", [$from, trim((string) ($h['date'] ?? '')), $subject, trim((string) preg_replace('/\s+/u', ' ', $text))]));
         if ($this->isDone($acc['email'], $keys)) {
             return ['status' => self::DONE, 'from' => $from, 'keys' => $keys];
         }
@@ -506,32 +507,42 @@ final class Instructions
             return $unverified('it has no readable date');
         }
         $tooOld = $date < time() - self::MAX_AGE_DAYS * 86400;
-        if ($date > time() + 86400 || ($tooOld && !$this->isOpen($acc['email'], $keys))) {
+        if ($date > time() + 86400 || ($tooOld && !isset($this->openOf($acc['email'])[$content]))) {
             return $unverified('it is dated ' . date('Y-m-d', $date) . ', and instructions count for ' . self::MAX_AGE_DAYS
                 . ' days unless this server saw them in that time');
         }
         if (!$tooOld) {
-            $this->remember($acc['email'], $keys, $date);
+            $this->remember($acc['email'], $content, $date);
         }
         return ['status' => self::VERIFIED, 'from' => $from, 'keys' => $keys];
     }
 
     /**
      * Who an e-mail for an instruction may go to without approval in a mailbox that acts on instructions only, apart from
-     * instructors and trusted addresses: the senders and recipients of the instruction and of the e-mails of its conversation,
-     * and the addresses written in it.
+     * instructors and trusted addresses (see SendGuard::uninstructed()): the sender and recipients of the instruction and the
+     * addresses written in it, and (conversationPeople()) the senders and recipients of the e-mails of its conversation.
      * @param string $head the instruction's header
      * @param string $text its subject and text, as the agent gets them
-     * @param list<string> $conversation the header lines From, To and Cc of the e-mails of its conversation, as they are shown
      * @return list<string> lower case, without the mailbox's own addresses
      */
-    public static function instructionPeople(array $acc, string $head, string $text, array $conversation): array
+    public static function instructionPeople(array $acc, string $head, string $text): array
     {
-        $people = self::addresses(self::header($head), ['from', 'to', 'cc', 'reply-to']);
-        preg_match_all('/[a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}/i', $text . "\n" . implode("\n", $conversation), $m);
-        $people = array_unique(array_merge($people, array_map('strtolower', $m[0])));
-        return array_values(array_filter($people, fn ($p) => !self::isOwn($acc, $p) && !\AnyMailMcp\Account::routed($p)));
+        preg_match_all('/[a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}/i', $text, $written);
+        return self::others($acc, array_merge(self::addresses(self::header($head), ['from', 'to', 'cc', 'reply-to']), array_map('strtolower', $written[0])));
     }
+
+    /** @param list<string> $heads the headers of the e-mails of a conversation @return list<string> see instructionPeople() */
+    public static function conversationPeople(array $acc, array $heads): array
+    {
+        return self::others($acc, array_merge(...array_map(fn ($head) => self::addresses(self::header($head), ['from', 'to', 'cc']), array_values($heads))));
+    }
+
+    /** Addresses without duplicates, the mailbox's own and those with routing in them. @return list<string> */
+    private static function others(array $acc, array $addresses): array
+    {
+        return array_values(array_filter(array_unique($addresses), fn ($a) => !self::isOwn($acc, $a) && !\AnyMailMcp\Account::routed($a)));
+    }
+
     /** What the agent is told about an e-mail with this status (see status()). */
     public static function note(array $status, array $acc): string
     {
@@ -564,41 +575,60 @@ final class Instructions
             }
         });
         $this->doneRead = null;
-        if ($this->isOpen($account, $keys)) {
-            $this->open->transaction(function (array &$d) use ($account, $keys): void {
+        if (array_intersect_key($this->openOf($account), array_flip($keys)) !== []) {
+            $this->openRead = $this->open->transaction(function (array &$d) use ($account, $keys): array {
                 $d[$account] = array_diff_key($d[$account] ?? [], array_flip($keys));
+                return $d;
             });
-            $this->openRead = null;
         }
     }
 
-    /** Remembers an instruction seen while it is new, so that it stays one until it is marked done. */
-    private function remember(string $account, array $keys, int $date): void
+    /**
+     * Remembers an instruction seen while it is new, so that it stays one until it is marked done. By its content key: the
+     * same for every copy of it, so that marking one done closes them all.
+     */
+    private function remember(string $account, string $content, int $date): void
     {
-        $this->openRead ??= $this->open->read();
-        if (array_diff_key(array_flip($keys), $this->openRead[$account] ?? []) === []) {
+        if (isset($this->openOf($account)[$content])) {
             return;
         }
-        $this->open->transaction(function (array &$d) use ($account, $keys, $date): void {
-            $d[$account] = array_fill_keys($keys, $date) + ($d[$account] ?? []);
+        $this->openRead = $this->open->transaction(function (array &$d) use ($account, $content, $date): array {
+            $d[$account] = [$content => $date] + ($d[$account] ?? []);
             arsort($d[$account]);
             $d[$account] = array_slice($d[$account], 0, self::MAX_OPEN, true);
+            return $d;
         });
-        $this->openRead = null;
     }
 
-    private function isOpen(string $account, array $keys): bool
+    /** The open instructions of a mailbox: content key => the e-mail's date. Read once per request. */
+    private function openOf(string $account): array
     {
         $this->openRead ??= $this->open->read();
-        return array_intersect_key(array_flip($keys), $this->openRead[$account] ?? []) !== [];
+        return $this->openRead[$account] ?? [];
     }
 
-    /** The date of the oldest open instruction this server remembers for a mailbox, or null. */
-    public function oldestOpen(string $account): ?int
+    /**
+     * When the open instructions arrived that are older than the last MAX_AGE_DAYS days plus one, the days in which every
+     * e-mail can still count: each was seen within MAX_AGE_DAYS days of its date. With a day to spare, overlapping spans as one.
+     * @return list<array{0: int, 1: int}> from and to as timestamps, oldest first
+     */
+    public function olderSpans(string $account): array
     {
-        $this->openRead ??= $this->open->read();
-        $dates = $this->openRead[$account] ?? [];
-        return $dates === [] ? null : min($dates);
+        $day = 86400;
+        $recent = time() - (self::MAX_AGE_DAYS + 1) * $day;
+        $dates = array_filter($this->openOf($account), fn ($date) => $date - $day < $recent);
+        sort($dates);
+        $spans = [];
+        foreach ($dates as $date) {
+            [$from, $to] = [$date - $day, min($date + (self::MAX_AGE_DAYS + 1) * $day, $recent)];
+            $last = array_key_last($spans);
+            if ($last !== null && $from <= $spans[$last][1]) {
+                $spans[$last][1] = max($spans[$last][1], $to);
+            } else {
+                $spans[] = [$from, $to];
+            }
+        }
+        return $spans;
     }
 
     private function isDone(string $account, array $keys): bool

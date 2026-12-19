@@ -37,8 +37,9 @@ final class McpServer
             . 'e-mails from instructors to the general address. E-mails to instructors go out from the instruction address and to everyone else '
             . 'from the general address, so write to instructors and to others in separate e-mails, and never give the instruction address to '
             . 'anyone else. Mailboxes with acts_on_instructions_only also need the uid of the instruction you carry out, as the argument '
-            . 'instruction, to send e-mail to others than instructors and to move or delete messages without approval. When a rule holds an e-mail back for approval, tell the instructor and give them the approval link. When you are done '
-            . 'with an instruction, call mark_instruction_done, and save what you learned and did to your own memory if you have one.';
+            . 'instruction, to send e-mail to anyone but instructors and to move or delete messages without approval. When a rule holds an '
+            . 'e-mail back for approval, tell the instructor and give them the approval link. When you are done with an instruction, call '
+            . 'mark_instruction_done, and save what you learned and did to your own memory if you have one.';
     }
 
     /** Handles one decoded JSON-RPC payload (object or batch); returns the response or null for notifications only. */
