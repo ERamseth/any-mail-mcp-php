@@ -173,6 +173,8 @@ switch ($cmd) {
                 $a['safety']['auth_server'] = $ask('Your mail server\'s name in its sender check (Authentication-Results header, e.g. mx.example.com)');
             }
             $input['phrase'] = $secret('Secret phrase (upper and lower case count' . ($ag['phrase'] !== '' ? '; empty keeps the saved one' : '') . ')');
+            $input['instructed_only'] = in_array(strtolower($ask('Act on instructions only: e-mails to others than instructors, moving and deleting wait for '
+                . 'approval unless they carry out an instruction (y/n)', $ag['instructed_only'] ? 'y' : 'n')), ['y', 'yes', 'j', 'ja'], true);
         }
         $typed = Instructions::typed($input);
         $address = $typed['address'];

@@ -116,10 +116,16 @@ IMAP is for reading, SMTP for sending.</p>
     <p class="hint">Instructors write it into the subject or text of every instruction, exactly as set here: upper and lower case count, line breaks
       do not. Avoid quotes and apostrophes, which phones turn into curly ones, and give it a word that is rare in your e-mails, such as a
       made-up name. The agent never sees it: it is cut from everything it reads, and
-      e-mails holding it or the instruction address do not go to anyone but instructors. Instructions count for <?= AnyMailMcp\Mail\Instructions::MAX_AGE_DAYS ?> days.</p>
+      e-mails holding it or the instruction address do not go to anyone but instructors. An instruction counts if the agent sees it within
+      <?= AnyMailMcp\Mail\Instructions::MAX_AGE_DAYS ?> days; then it stays open until the agent marks it done.</p>
     <label for="ag-copies">Copy of every sent e-mail to <span class="muted">(optional; instructors, one per line)</span></label>
     <textarea id="ag-copies" name="agent[copies]" rows="2" style="min-height:50px"><?= $e(implode("\n", $ag['copies'])) ?></textarea>
     <p class="hint">Each copy is a separate e-mail from the instruction address with the sent e-mail attached, so a reply to it reaches nobody else.</p>
+    <label class="check"><input type="checkbox" name="agent[instructed_only]" value="1"<?= $ag['instructed_only'] ? ' checked' : '' ?>> Act on instructions only</label>
+    <p class="hint">Whatever an e-mail from someone else asks the agent to do: e-mails to anyone but instructors, moving and deleting wait under
+      <b>Approvals</b> unless the agent carries out an open instruction. Even then, an e-mail only goes out without approval to the people of
+      that instruction – its sender and recipients, those of its conversation, the addresses written in it – and to the trusted addresses above.
+      E-mails to instructors, drafts and reading need no instruction.</p>
     <details<?= $ag['smtp_username'] !== '' ? ' open' : '' ?>><summary class="muted">Own login for sending as the instruction address (only if needed)</summary>
       <p class="hint">Leave empty to send with this mailbox's SMTP login. Fill in only if your mail host refuses that, or rewrites the sender.</p>
       <div class="grid">

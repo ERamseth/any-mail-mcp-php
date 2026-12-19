@@ -13,7 +13,9 @@ use Throwable;
  * Safety rules that the AI cannot get around, because the server applies them:
  *  - e-mails to recipients this mailbox never wrote to wait for a person's approval (or every e-mail, or none – per mailbox),
  *  - more than N e-mails per hour wait for approval,
- *  - moving or deleting more than N messages within an hour, and permanent deletion, wait for approval.
+ *  - moving or deleting more than N messages within an hour, and permanent deletion, wait for approval,
+ *  - in a mailbox that acts on instructions only (see Instructions), e-mails to others than instructors wait unless they carry
+ *    out an open instruction and go to its people or trusted addresses; so do moves and deletions without an instruction.
  * "Known" recipients: the trusted list, addresses it sent to before (remembered, or found in Sent).
  */
 final class SendGuard
@@ -29,6 +31,9 @@ final class SendGuard
     private array $reserved = [];
     /** account => [timestamp, number of messages] that the last reserveBulk() counted */
     private array $bulk = [];
+    /** What the action of this request names as its instruction: the UID given, and the open instruction found there (see instructedBy()). */
+    private ?int $named = null;
+    private ?array $instruction = null;
 
     private readonly FileStore $known;
 
@@ -40,6 +45,43 @@ final class SendGuard
         private readonly string $baseUrl,
     ) {
         $this->known = new FileStore($cfg->dataDir . '/known.php');
+    }
+
+    /**
+     * The instruction the action of this request carries out, for a mailbox that acts on instructions only.
+     * @param ?int $named the UID the agent gave, if any
+     * @param ?array $instruction the open instruction found there (see MailService::instruction()), null if there is none
+     */
+    public function instructedBy(?int $named, ?array $instruction): void
+    {
+        $this->named = $named;
+        $this->instruction = $instruction;
+    }
+
+    /**
+     * Why an action of a mailbox that acts on instructions only needs approval, or null. With $recipients, an e-mail: one to
+     * instructors only needs no instruction, and one that carries out an instruction may go to its people and trusted addresses.
+     * @param ?list<string> $recipients lower case; null for moving or deleting
+     */
+    public function uninstructed(array $acc, ?array $recipients): ?string
+    {
+        if (!Instructions::instructedOnly($acc)) {
+            return null;
+        }
+        $outsiders = $recipients === null ? null : Instructions::outsiders($acc, $recipients);
+        if ($outsiders === []) {
+            return null;
+        }
+        if ($this->instruction === null) {
+            $what = $recipients === null ? 'this' : 'this e-mail';
+            return $this->named === null
+                ? 'No instruction asks for ' . $what . ', and this mailbox acts on instructions only.'
+                : 'Message ' . $this->named . ' in INBOX is no open verified instruction, so nothing asks for ' . $what . '.';
+        }
+        $others = array_values(array_filter((array) $outsiders,
+            fn ($r) => !Account::trusts($acc, $r) && !in_array($r, $this->instruction['people'], true)));
+        return $others === [] ? null : 'The instruction "' . $this->instruction['subject'] . '" (message ' . $this->instruction['uid']
+            . ') does not name ' . implode(', ', $others) . ', and this mailbox acts on instructions only.';
     }
 
     /**
@@ -72,6 +114,7 @@ final class SendGuard
             }
         }
         $reason = match (true) {
+            ($why = $this->uninstructed($acc, $recipients)) !== null => $why,
             $s['approval'] === 'always' => 'Every e-mail from this mailbox needs approval.',
             $new !== [] => 'First e-mail to ' . implode(', ', $new) . '.',
             !$this->reserveSlot($email, $s['max_per_hour']) => 'More than ' . $s['max_per_hour'] . ' e-mails in the last hour from this mailbox.',

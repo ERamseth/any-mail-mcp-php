@@ -20,7 +20,7 @@ namespace AnyMailMcp;
  *                may not read as HTML must not leave the mailbox as HTML either, quoted in a reply to another mailbox.
  *   safety       [approval: new|always|never, trusted: [address or @domain], max_per_hour, max_bulk]   see SendGuard
  *                auth_server: the mail server's name in its Authentication-Results headers   see Mail\SenderCheck
- *   agent        [address, instructors, copies, phrase (encrypted), smtp_username, smtp_password (encrypted)]
+ *   agent        [address, instructors, copies, phrase (encrypted), smtp_username, smtp_password (encrypted), instructed_only]
  *                instructions by e-mail for an AI agent, see Mail\Instructions
  */
 final class Account
@@ -97,6 +97,7 @@ final class Account
                 'phrase' => (string) ($agent['phrase'] ?? ''),
                 'smtp_username' => trim((string) ($agent['smtp_username'] ?? '')),
                 'smtp_password' => (string) ($agent['smtp_password'] ?? ''),
+                'instructed_only' => ($agent['instructed_only'] ?? false) === true,
             ],
         ];
     }
@@ -145,7 +146,7 @@ final class Account
     }
 
     /** Whether an address has no single @, or routing in the part before it (see trusts()). */
-    private static function routed(string $address): bool
+    public static function routed(string $address): bool
     {
         return substr_count($address, '@') !== 1 || strpbrk($address, '%!"\\') !== false;
     }

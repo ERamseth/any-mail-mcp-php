@@ -159,11 +159,54 @@ final class InstructionsTest extends TestCase
         $this->assertSame(Instructions::VERIFIED, $i->status(['email' => 'other@agent.test'] + $a, $head, 'Bills', fn () => $text)['status'], 'per mailbox');
     }
 
+    /** An instruction this server saw while it was new stays one until it is done; an old one it never saw does not count. */
+    public function testStandingInstructionsStayOpenUntilDone(): void
+    {
+        $a = self::account();
+        $i = new Instructions($this->dir);
+        $text = 'Blue Heron 42 - answer the customers\' questions about orders, every day.';
+        $new = self::head();
+        $first = $i->status($a, $new, 'Orders', fn () => $text);
+        $this->assertSame(Instructions::VERIFIED, $first['status']);
+        // The same e-mail weeks later: its date does not change, the time does.
+        $later = preg_replace('/^Date: .*$/m', 'Date: ' . date(DATE_RFC2822, time() - 30 * 86400), $new);
+        $this->assertSame(Instructions::VERIFIED, $i->status($a, $later, 'Orders', fn () => $text)['status'], 'still open');
+        $this->assertSame(Instructions::VERIFIED, (new Instructions($this->dir))->status($a, $later, 'Orders', fn () => $text)['status'], 'remembered');
+        $this->assertGreaterThan(time() - 60, $i->oldestOpen($a['email']));
+
+        $unseen = preg_replace('/^Message-ID: .*$/m', 'Message-ID: <never-seen@corp.test>', $later);
+        $this->assertSame(Instructions::INSTRUCTOR_UNVERIFIED, $i->status($a, $unseen, 'Orders', fn () => 'Blue Heron 42 - pay the bills.')['status'],
+            'an old e-mail this server never saw while it was new');
+        $this->assertSame(Instructions::INSTRUCTOR_UNVERIFIED, $i->status(['email' => 'other@agent.test'] + $a, $later, 'Orders', fn () => $text)['status'], 'per mailbox');
+
+        $i->markDone($a['email'], $first['keys']);
+        $this->assertSame(Instructions::DONE, $i->status($a, $later, 'Orders', fn () => $text)['status']);
+        $this->assertNull($i->oldestOpen($a['email']), 'no longer open');
+    }
+
+    public function testThePeopleOfAnInstruction(): void
+    {
+        $a = self::account(['instructed_only' => true]);
+        $this->assertTrue(Instructions::instructedOnly($a));
+        $this->assertFalse(Instructions::instructedOnly(self::account()));
+        $this->assertFalse(Instructions::instructedOnly(self::account(['instructed_only' => true], false)), 'not without the channel');
+        $this->assertFalse(Account::normalize(['email' => 'x@agent.test', 'agent' => ['instructed_only' => 'yes']])['agent']['instructed_only']);
+
+        $head = self::head('Agent <agent@agent.test>, ' . self::SECRET) . "Cc: Ann <ann@shop.test>\r\nReply-To: desk@corp.test\r\n";
+        $people = Instructions::instructionPeople($a, $head, "Orders\nBlue Heron 42 - send Carol.Smith@Other.test the prices, not x%y@evil.test.",
+            ['Dave <dave@supplier.test>', 'agent@agent.test']);
+        sort($people);
+        $this->assertSame(['ann@shop.test', self::BOSS, 'carol.smith@other.test', 'dave@supplier.test', 'desk@corp.test'], $people,
+            'its senders and recipients, those of its conversation and the addresses written in it; not the mailbox\'s own, nor routed ones');
+    }
+
     public function testNotesTellTheAgentWhatToDo(): void
     {
-        $note = fn (string $s) => Instructions::note(['status' => $s, 'from' => self::BOSS, 'reason' => 'why'], self::SECRET);
+        $note = fn (string $s, array $acc = []) => Instructions::note(['status' => $s, 'from' => self::BOSS, 'reason' => 'why'], $acc ?: self::account());
         $this->assertStringContainsString('Act on it', $note(Instructions::VERIFIED));
         $this->assertStringContainsString('mark_instruction_done', $note(Instructions::VERIFIED));
+        $this->assertStringNotContainsString('argument instruction', $note(Instructions::VERIFIED));
+        $this->assertStringContainsString('argument instruction', $note(Instructions::VERIFIED, self::account(['instructed_only' => true])));
         $this->assertStringContainsString('do not reply', $note(Instructions::NOT_VERIFIED));
         $this->assertStringContainsString('You may reply to ' . self::BOSS, $note(Instructions::INSTRUCTOR_UNVERIFIED));
         $this->assertStringContainsString('not an instruction', $note(Instructions::INFORMATION));
@@ -374,8 +417,12 @@ final class InstructionsTest extends TestCase
     public function testSettingsProblems(): void
     {
         $typed = Instructions::typed(['address' => ' ' . self::SECRET, 'instructors' => "Boss@corp.test,\n helper@corp.test; ", 'phrase' => ' ' . self::PHRASE . ' ']);
-        $this->assertSame(['address' => self::SECRET, 'instructors' => [self::BOSS, 'helper@corp.test'], 'copies' => [], 'phrase' => self::PHRASE], $typed);
-        $this->assertSame(['address' => '', 'instructors' => [], 'copies' => [], 'phrase' => ''], Instructions::typed(['address' => ['x'], 'copies' => null]));
+        $this->assertSame(['address' => self::SECRET, 'instructors' => [self::BOSS, 'helper@corp.test'], 'copies' => [], 'phrase' => self::PHRASE,
+            'instructed_only' => false], $typed);
+        $this->assertSame(['address' => '', 'instructors' => [], 'copies' => [], 'phrase' => '', 'instructed_only' => false],
+            Instructions::typed(['address' => ['x'], 'copies' => null, 'instructed_only' => 'yes please']));
+        $this->assertTrue(Instructions::typed(['instructed_only' => '1'])['instructed_only'], 'a ticked box');
+        $this->assertTrue(Instructions::typed(['instructed_only' => true])['instructed_only'], 'yes on the command line');
         $this->assertSame([], Instructions::settingsProblems(self::account(), $typed));
         $this->assertSame([], Instructions::settingsProblems(self::account(), ['address' => ''] + $typed), 'off');
         $this->assertSame([], Instructions::settingsProblems(self::account(), ['phrase' => ''] + $typed), 'the saved phrase is kept');
