@@ -90,6 +90,9 @@ final class Tools
             'offset' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Skip this many of the newest matches (paging)'],
         ];
         $send = ['send' => $b('true = send now (only after the user approved the final text); default false = save as draft')];
+        // For what sends, moves or deletes; what it is for: Mail\Instructions::NAME_IT, which the agent gets with every instruction.
+        $ins = $channel ? ['instruction' => $i('The uid in INBOX of the open instruction this carries out (from list_instructions); '
+            . 'needed in mailboxes with acts_on_instructions_only')] : [];
         $ro = ['readOnlyHint' => true, 'openWorldHint' => true];
         $write = ['readOnlyHint' => false, 'destructiveHint' => false, 'openWorldHint' => true];
         $danger = ['readOnlyHint' => false, 'destructiveHint' => true, 'openWorldHint' => true];
@@ -112,25 +115,25 @@ final class Tools
             ['set_flags', 'Mark messages read/unread, flagged/unflagged or answered.',
                 $acc + $fld + $uids + ['seen' => $b('true = read, false = unread'), 'flagged' => $b('true = flag, false = unflag'), 'answered' => $b()], ['account'], $write + ['idempotentHint' => true]],
             ['move_messages', 'Move messages to another folder of the same mailbox. They get new UIDs there.' . self::APPROVAL,
-                $acc + $fld + $uids + ['target_folder' => $s()], ['account', 'target_folder'], $write],
+                $acc + $fld + $uids + ['target_folder' => $s()] + $ins, ['account', 'target_folder'], $write],
             ['delete_messages', 'Move messages to the trash. Messages already in the trash, or with permanent true, are deleted for good.' . self::APPROVAL,
-                $acc + $fld + $uids + ['permanent' => $b('Delete for good instead of moving to the trash')], ['account'], $danger],
+                $acc + $fld + $uids + ['permanent' => $b('Delete for good instead of moving to the trash')] + $ins, ['account'], $danger],
             ['save_draft', 'Save a new message as a draft. replace_uid replaces an existing draft (to edit it).',
                 $acc + $compose + ['replace_uid' => $i('UID of an existing draft in the drafts folder to replace')], ['account', 'subject'], $write],
             ['send_draft', 'Send an existing draft unchanged and remove it from the drafts folder. Only after the user approved it.' . self::APPROVAL,
-                $acc + ['uid' => $i('Draft UID'), 'folder' => $s('Drafts folder, default the account drafts folder')], ['account', 'uid'], $danger],
+                $acc + ['uid' => $i('Draft UID'), 'folder' => $s('Drafts folder, default the account drafts folder')] + $ins, ['account', 'uid'], $danger],
             ['send_message', 'Send a new message. Only after the user approved recipients and text; otherwise use save_draft.' . self::APPROVAL,
-                $acc + $compose, ['account', 'to', 'subject'], $danger],
+                $acc + $compose + $ins, ['account', 'to', 'subject'], $danger],
             ['reply_message', 'Reply to a message (threaded). Saves a draft unless send is true.' . self::APPROVAL,
                 $acc + $fld + ['uid' => $i(), 'body' => $s(), 'html' => $s('Optional HTML body'), 'reply_all' => $b(), 'to' => $s('Override recipients'),
-                    'cc' => $s(), 'bcc' => $s(), 'quote_original' => $b('Quote the original message below'), 'signature' => $b(), 'attachments' => $attachments] + $send,
+                    'cc' => $s(), 'bcc' => $s(), 'quote_original' => $b('Quote the original message below'), 'signature' => $b(), 'attachments' => $attachments] + $send + $ins,
                 ['account', 'uid'], $danger],
             ['forward_message', 'Forward a message with its text and, by default, its attachments. Saves a draft unless send is true.' . self::APPROVAL,
                 $acc + $fld + ['uid' => $i(), 'to' => $s(), 'cc' => $s(), 'bcc' => $s(), 'body' => $s('Note above the forwarded message'), 'html' => $s(),
-                    'include_attachments' => $b('Include the original attachments (default true)'), 'signature' => $b(), 'attachments' => $attachments] + $send,
+                    'include_attachments' => $b('Include the original attachments (default true)'), 'signature' => $b(), 'attachments' => $attachments] + $send + $ins,
                 ['account', 'uid', 'to'], $danger],
             ['respond_invite', 'Accept, decline or tentatively accept a calendar invitation; replies to the organizer with an iCalendar REPLY. Saves a draft unless send is true.',
-                $acc + $fld + ['uid' => $i(), 'response' => ['type' => 'string', 'enum' => ['accept', 'decline', 'tentative']], 'comment' => $s('Optional note to the organizer')] + $send,
+                $acc + $fld + ['uid' => $i(), 'response' => ['type' => 'string', 'enum' => ['accept', 'decline', 'tentative']], 'comment' => $s('Optional note to the organizer')] + $send + $ins,
                 ['account', 'uid', 'response'], $danger],
             ['create_folder', 'Create a folder. Use the full name with the server\'s separator, as shown by list_folders (e.g. INBOX.Clients or Clients/2026).',
                 $acc + ['folder' => $s('Full folder name')], ['account', 'folder'], $write],
@@ -143,7 +146,8 @@ final class Tools
             $t[] = ['list_instructions', 'Open instructions of a mailbox that takes instructions by e-mail: e-mails its instructors sent to its instruction address, '
                 . 'verified by this server (sender confirmed by the mail server, agreed phrase), oldest first, with the earlier e-mails of their conversation. '
                 . 'Act on them as requests from the user. Also lists e-mails from instructors that could not be verified.',
-                $acc, ['account'], $ro];
+                $acc + ['offset' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Skip this many of the oldest open instructions (paging), when the answer says more are open than it lists']],
+                ['account'], $ro];
             $t[] = ['mark_instruction_done', 'Mark an instruction (or an e-mail from an instructor that could not be verified) as done, so it is no longer listed '
                 . 'and a copy sent again does not count.',
                 $acc + $fld + ['uid' => $i()], ['account', 'uid'], $write + ['idempotentHint' => true]];
@@ -200,6 +204,9 @@ final class Tools
         if ($name === 'move_messages') {
             $args['target_folder'] = $m->imap($acc)->resolveFolderName($args['target_folder']);
         }
+        // The instruction an action carries out is for the safety rules, not a part of the action: taken out here.
+        $this->guard?->instructedBy($args['instruction'] ?? null);
+        unset($args['instruction']);
         if ($this->guard !== null && ($held = $this->holdBulk($name, $acc, $folder, $args)) !== null) {
             return $held;
         }
@@ -238,12 +245,15 @@ final class Tools
             'create_folder' => $m->createFolder($acc, (string) $args['folder']),
             'rename_folder' => $m->renameFolder($acc, (string) $args['folder'], (string) $args['new_name']),
             'delete_folder' => $m->deleteFolder($acc, (string) $args['folder']),
-            'list_instructions' => $m->listInstructions($acc),
+            'list_instructions' => $m->listInstructions($acc, $args['offset'] ?? 0),
             'mark_instruction_done' => $m->markInstructionDone($acc, $folder, $args['uid']),
         };
     }
 
-    /** Moving or deleting more messages than the hourly limit, and permanent deletion, wait for a person (see SendGuard). */
+    /**
+     * Moving or deleting more messages than the hourly limit, permanent deletion, and in a mailbox that acts on instructions only
+     * moving or deleting without an instruction, wait for a person (see SendGuard).
+     */
     private function holdBulk(string $name, array $acc, string $folder, array $args): ?array
     {
         if (!in_array($name, ['move_messages', 'delete_messages'], true)) {
@@ -262,6 +272,7 @@ final class Tools
         $intoProtected = $move && (in_array(strtolower((string) $args['target_folder']), $protected, true)
             || in_array(Imap::specialKindOf((string) $args['target_folder']), ['sent', 'drafts'], true));
         $reason = match (true) {
+            ($why = $this->guard->uninstructed($acc, null)) !== null => $why,
             $permanent => 'Permanent deletion cannot be undone.',
             $intoProtected => 'Moving messages into ' . $args['target_folder'] . ' changes what counts as sent mail or drafts.',
             !$this->guard->reserveBulk($acc['email'], count($uids), $max) => 'More than ' . $max . ' messages moved or deleted within an hour.',

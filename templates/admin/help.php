@@ -66,6 +66,8 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
   <li><b>What counts as an instruction:</b> an e-mail to the instruction address, from one of the <i>instructors</i> you list, that your mail
     server confirmed comes from them (the same check as for attachments, so the mail server's name must be set), holding the <i>secret phrase</i>
     exactly – upper and lower case count – in its subject or text, and dated within the last <?= AnyMailMcp\Mail\Instructions::MAX_AGE_DAYS ?> days.
+    An instruction the agent saw in those days stays open until it marks it done, so a standing instruction ("answer questions about orders")
+    keeps working; an older e-mail it never saw does not count, so old instructions cannot be sent again.
     An e-mail with two To, Cc, Subject, Date or Message-ID lines does not count: a second line can be put on top of a genuine e-mail.
     Everything else is information, also what instructors send to the general address. Type the phrase into every instruction; it is never quoted back.</li>
   <li><b>The agent never sees the phrase:</b> it is cut from everything it reads, in upper or lower case and with any spacing between its
@@ -81,6 +83,17 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
     mailboxes, and what is written on the instruction channel – an instruction, the agent's answers and drafts, their files – is never
     forwarded, quoted or attached to them. Instructors count as trusted: their attachments open, and e-mails to them need no approval. E-mails to new
     outsiders still wait under <b>Approvals</b> – the agent tells you and sends you the link.</li>
+  <li><b>Act on instructions only</b> (optional): the agent may be talked into something by any e-mail it reads, and no filter recognises
+    every such attempt, so this setting holds the agent's actions instead. E-mails to anyone but instructors, moving and deleting wait under
+    <b>Approvals</b> unless the agent names an open instruction it carries out. With one, an e-mail goes out without approval only to the people
+    of that instruction and to the trusted addresses of the mailbox; to anyone else it waits too. Its people are its sender and recipients,
+    the addresses the instructor wrote in it themselves, and the sender and recipients of the one e-mail it is an answer to, if that e-mail
+    was in the mailbox before it. Nothing else counts: no address in text it quotes or forwards or behind a link, no e-mail further up
+    in the conversation or added to it later. To name someone, write the address in a sentence of your own text: in a new e-mail, or above the
+    quoted part of an answer or a forwarded e-mail. Where the server cannot tell your text from quoted text, it counts no address at all:
+    in an answer or a forwarded e-mail that shows no quoted part, in an e-mail whose subject has a colon (<code>Fwd:</code>) and no quoted part,
+    and from a block of lines like <code>To: …</code> / <code>Cc: …</code> on. The subject only names people in a new e-mail without a colon in it. The other rules (new recipients, hourly limits) still apply. E-mails to
+    instructors, drafts, reading and marking instructions done need no instruction.</li>
   <li><b>Copies:</b> instructors you choose get a copy of every e-mail the mailbox sends: a separate e-mail from the instruction address with
     the sent e-mail attached, so a reply to it reaches nobody else.</li>
   <li><b>Done:</b> the agent marks an instruction done when it has finished; the same e-mail sent again does not count a second time.</li>

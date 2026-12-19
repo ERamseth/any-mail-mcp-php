@@ -166,6 +166,16 @@ final class AdminFlowTest extends TestCase
         [$st] = $this->http('POST', $edit, $form(3465) + $channel + ['agent' => $agent]);
         $this->assertSame(302, $st);
         $this->assertSame('Blue Heron 42', $saved(), 'typed before "Find it", then saved with the field empty');
+        // "Act on instructions only": off unless ticked, kept when ticked.
+        $instructedOnly = fn () => \AnyMailMcp\Mail\Instructions::instructedOnly(\AnyMailMcp\Config::load(dirname(__DIR__, 2))->account('alice@example.test'));
+        $this->assertFalse($instructedOnly());
+        [$st] = $this->http('POST', $edit, $form(3465) + $channel + ['agent' => ['instructed_only' => '1'] + $agent]);
+        $this->assertSame(302, $st);
+        $this->assertTrue($instructedOnly());
+        [, , $html] = $this->http('GET', $edit);
+        $this->assertStringContainsString('name="agent[instructed_only]" value="1" checked', $html);
+        [$st] = $this->http('POST', $edit, $form(3465) + $channel + ['agent' => $agent]);
+        $this->assertFalse($instructedOnly(), 'unticked');
         [$st] = $this->http('POST', $edit, $form(3465) + ['plain_text' => '1', 'safety' => ['auth_server' => 'mx.example.test'], 'agent' => ['address' => ''] + $agent]);
         $this->assertSame(302, $st);
         $this->assertFalse(\AnyMailMcp\Mail\Instructions::active(\AnyMailMcp\Config::load(dirname(__DIR__, 2))->account('alice@example.test')));

@@ -34,14 +34,19 @@ $users = new Users($cfg);
 $users->migrateLegacy(); // as the web app does: older installations get their admin as a person
 $cmd = $argv[1] ?? 'help';
 
-$ask = function (string $q, ?string $default = null): string {
-    $v = readline($q . ($default !== null && $default !== '' ? " [$default]" : '') . ': ');
-    $v = trim((string) $v);
+// Answers from a file or another program are all read with fgets(): readline() and fgets() each keep what they read ahead, so
+// an answer read by one after the other had its turn would be lost.
+$tty = stream_isatty(STDIN);
+$ask = function (string $q, ?string $default = null) use ($tty): string {
+    $q .= ($default !== null && $default !== '' ? " [$default]" : '') . ': ';
+    if (!$tty) {
+        echo $q;
+    }
+    $v = trim((string) ($tty ? readline($q) : fgets(STDIN)));
     return $v === '' ? (string) $default : $v;
 };
-$secret = function (string $q): string {
+$secret = function (string $q) use ($tty): string {
     echo $q . ': ';
-    $tty = stream_isatty(STDIN);
     if ($tty) {
         shell_exec('stty -echo');
     }
@@ -52,7 +57,7 @@ $secret = function (string $q): string {
     echo "\n";
     return $v;
 };
-$yes = fn (string $q) => in_array(strtolower($ask($q . ' (y/n)', 'n')), ['y', 'yes', 'j', 'ja'], true);
+$yes = fn (string $q, bool $default = false) => in_array(strtolower($ask($q . ' (y/n)', $default ? 'y' : 'n')), ['y', 'yes', 'j', 'ja'], true);
 /** The id of the person with this login (asked for when not given); exits when there is no such person. */
 $person = function (?string $login, string $question) use ($users, $ask): string {
     if ($users->all() === []) {
@@ -173,6 +178,8 @@ switch ($cmd) {
                 $a['safety']['auth_server'] = $ask('Your mail server\'s name in its sender check (Authentication-Results header, e.g. mx.example.com)');
             }
             $input['phrase'] = $secret('Secret phrase (upper and lower case count' . ($ag['phrase'] !== '' ? '; empty keeps the saved one' : '') . ')');
+            $ag['instructed_only'] = $yes('Act on instructions only: e-mails to others than instructors, moving and deleting wait for '
+                . 'approval unless they carry out an instruction', $ag['instructed_only']);
         }
         $typed = Instructions::typed($input);
         $address = $typed['address'];
