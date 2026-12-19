@@ -219,7 +219,7 @@ final class SendGuard
     }
 
     /**
-     * Looks in the Sent folder for an earlier e-mail from this mailbox to this exact address (To or Cc).
+     * Looks in the Sent folder for an earlier e-mail from this mailbox (either of its addresses) to this exact address (To or Cc).
      * Drafts and other people's messages there do not count: they may have been put there, not sent.
      */
     private function sentBefore(array $acc, string $address): bool
@@ -234,7 +234,7 @@ final class SendGuard
                 $uids = array_slice($im->search($sent, [$field => $address]), 0, 3);
                 foreach ($im->fetchMany($sent, $uids, false) as $m) {
                     if (Imap::hasFlag($m, '\\draft')
-                        || strcasecmp((string) $m->from()?->email(), $acc['email']) !== 0) {
+                        || !Instructions::isOwn($acc, (string) $m->from()?->email())) {
                         continue;
                     }
                     $sentTo = array_merge(Mime::headerAddresses($m->header('to')), Mime::headerAddresses($m->header('cc')));

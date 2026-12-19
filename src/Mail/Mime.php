@@ -135,8 +135,12 @@ final class Mime
                 }
             }
         }
-        return '--' . $boundary . "\r\nContent-Type: " . $att['mime'] . ";\r\n name=" . $quoted . "\r\n"
-            . $disp . "\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($att['data']), 76, "\r\n");
+        $head = '--' . $boundary . "\r\nContent-Type: " . $att['mime'] . ";\r\n name=" . $quoted . "\r\n" . $disp;
+        if ($att['mime'] === 'message/rfc822' && preg_match('/[^\x01-\x7f]|[^\r\n]{999}/', $att['data']) === 0) {
+            // An attached e-mail as it is (RFC 2046, 5.2.1 allows no base64 there); one with 8-bit text is still sent as base64.
+            return $head . "\r\nContent-Transfer-Encoding: 7bit\r\n\r\n" . rtrim(str_replace(["\r\n", "\n"], ["\n", "\r\n"], $att['data']), "\r\n") . "\r\n";
+        }
+        return $head . "\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($att['data']), 76, "\r\n");
     }
 
     public static function checkBudget(array $atts): void
