@@ -97,7 +97,7 @@ final class McpServer
             return self::toolError($e->getMessage());
         } catch (Throwable $e) {
             error_log('any-mail-mcp: ' . $name . ': ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-            $short = Instructions::redact($this->tools->mail()->phrases(), self::short($e));
+            $short = self::short((string) Instructions::redact($this->tools->mail()->phrases(), $e->getMessage())); // cut out before it is shortened
             $this->logCall($name, $args, null, $short);
             return self::toolError('Internal error while running ' . $name . ' (' . $short . ')');
         }
@@ -131,9 +131,9 @@ final class McpServer
         }
     }
 
-    private static function short(Throwable $e): string
+    private static function short(string $message): string
     {
-        $m = preg_replace('/\s+/', ' ', $e->getMessage()) ?? '';
+        $m = preg_replace('/\s+/', ' ', $message) ?? '';
         return mb_substr($m, 0, 160);
     }
 

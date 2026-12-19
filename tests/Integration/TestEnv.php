@@ -71,6 +71,21 @@ final class TestEnv
         return $uid;
     }
 
+    /**
+     * append() for many messages over one connection; the folder is created if it is missing.
+     * @param list<string> $raws
+     * @return list<int> their UIDs
+     */
+    public static function appendMany(string $user, string $folder, array $raws): array
+    {
+        $mb = new Mailbox(['host' => self::HOST, 'port' => 3993, 'encryption' => 'ssl', 'validate_cert' => false,
+            'username' => "$user@example.test", 'password' => 'secret']);
+        $messages = $mb->folders()->firstOrCreate($folder)->messages();
+        $uids = array_map(fn (string $raw) => $messages->append($raw), $raws);
+        $mb->disconnect();
+        return $uids;
+    }
+
     /** Creates Sent/Drafts/Trash and empties all folders of a user. */
     public static function resetMailbox(string $user): void
     {

@@ -257,6 +257,191 @@ final class InstructionsTest extends TestCase
         }
     }
 
+    public function testAWordIsOnlyFoundInTheFieldItWasSearchedIn(): void
+    {
+        $order = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Blue Heron 42 report', 'Please include the values.'));
+        $ai = $this->ai();
+        $list = fn (array $f) => $ai->call('list_messages', $f + ['account' => self::A]);
+        $hits = fn (array $f) => array_column($list($f)['messages'], 'uid');
+        $this->assertSame([$order], $hits(['body' => 'lu']), 'in "values"');
+        $this->assertSame([], $hits(['subject' => 'lu']), 'in the subject only the phrase has it');
+        $this->assertSame([], $hits(['subject' => 'Heron', 'body' => 'values']));
+        $this->assertSame([$order], $hits(['subject' => 'report', 'body' => 'values']));
+        $this->assertArrayNotHasKey('search_note', $list(['text' => 'report']), 'every e-mail that may hold the phrase was looked at');
+    }
+
+    public function testOnlyTheNewestEMailsThatMayHoldThePhraseAreSearched(): void
+    {
+        // More e-mails with the longest word of the phrase than a search looks at: the oldest are left out, whatever is searched for.
+        // Not in the inbox: another test needs the numbers of INBOX and Trash to stay close to each other.
+        $first = TestEnv::appendMany('alice', 'Sent', array_map(
+            fn (int $n) => self::mail(self::A, 'Lake ' . $n, 'A heron at the lake.', self::SHOP, ''), range(1, 103)));
+        $order = TestEnv::append('alice', 'Sent', self::mail(self::SECRET, 'Phone bills', 'Blue Heron 42 - please review the lake bills.'));
+        $ai = $this->ai();
+        $list = fn (array $f) => $ai->call('list_messages', $f + ['account' => self::A, 'folder' => 'Sent', 'limit' => 100]);
+        $lake = $list(['text' => 'lake']);
+        $this->assertSame(100, $lake['total_matches']);
+        $this->assertContains($order, array_column($lake['messages'], 'uid'));
+        $this->assertNotContains($first[0], array_column($lake['messages'], 'uid'));
+        $this->assertStringContainsString('4 e-mails in this folder', $lake['search_note']);
+        // The same note for a piece of the phrase and for a word nothing holds: it tells nothing about the search.
+        foreach (['Blue H', 'heron 42', 'nothing has this'] as $probe) {
+            $r = $list(['text' => $probe]);
+            $this->assertSame([0, $lake['search_note']], [$r['total_matches'], $r['search_note']], $probe);
+        }
+        $this->assertArrayNotHasKey('search_note', $list(['unseen' => true]), 'no words searched');
+        $this->assertSame(104, $list(['since' => date('Y-m-d', time() - 86400)])['total_matches']);
+    }
+
+    public function testThePhraseStaysHiddenWhereTextIsShortenedOrGivenRaw(): void
+    {
+        // The phrase lies across the point where get_thread cuts the text.
+        $long = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Long', str_repeat('a', 7_994) . ' Blue Heron 42 and more'));
+        $ai = $this->ai();
+        $thread = $ai->call('get_thread', ['account' => self::A, 'uid' => $long, 'include_bodies' => true]);
+        $this->assertStringContainsString('aaaa [phr', $thread['messages'][0]['text']);
+        $this->assertStringNotContainsString('Blue', json_encode($thread));
+
+        // Another mailbox of the installation, without the protection: no HTML and no file as base64 where the phrase is in it.
+        $html = '<p><b>Blue</b> Heron 42</p><p>Please review.</p>';
+        $sent = TestEnv::append('bob', 'INBOX', self::mail(self::SECRET, 'Bills', '', extra: "Content-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n"
+            . "--b1\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n" . $html . "\r\n"
+            . "--b1\r\nContent-Type: text/plain; name=\"note.txt\"\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\n\r\nthe word is blue heron 42\r\n"
+            . "--b1\r\nContent-Type: text/plain; name=\"other.txt\"\r\nContent-Disposition: attachment; filename=\"other.txt\"\r\n\r\nnothing here\r\n--b1--\r\n"));
+        $read = $ai->call('read_message', ['account' => self::BOSS, 'uid' => $sent, 'include_html' => true]);
+        $this->assertArrayNotHasKey('html', $read);
+        $this->assertStringContainsString('not available', $read['html_note']);
+        $this->assertStringNotContainsString('Heron', json_encode($read));
+        $section = fn (string $name) => array_column($read['attachments'], 'section', 'name')[$name];
+        foreach (['1', $section('note.txt')] as $part) {
+            try {
+                $ai->call('get_attachment', ['account' => self::BOSS, 'uid' => $sent, 'section' => $part, 'format' => 'base64']);
+                $this->fail('Part ' . $part . ' was given as base64');
+            } catch (UserError $e) {
+                $this->assertStringContainsString('not given as base64', $e->getMessage());
+            }
+        }
+        $other = $ai->call('get_attachment', ['account' => self::BOSS, 'uid' => $sent, 'section' => $section('other.txt'), 'format' => 'base64']);
+        $this->assertSame('nothing here', trim(base64_decode($other['content_base64'])));
+        $plain = TestEnv::append('bob', 'INBOX', self::mail(self::BOSS, 'Page', '', extra: "Content-Type: text/html; charset=UTF-8\r\n\r\n<p>Just a page.</p>\r\n"));
+        $this->assertStringContainsString('<p>Just a page.</p>', $ai->call('read_message', ['account' => self::BOSS, 'uid' => $plain, 'include_html' => true])['html']);
+    }
+
+    public function testThePhraseStaysHiddenWhileTheChannelIsSwitchedOff(): void
+    {
+        $uid = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Phone bills', 'Blue Heron 42 - please review the bills.'));
+        $this->channel(['address' => '']); // switched off: instructors and phrase are kept for switching it on again
+        $ai = $this->ai();
+        $this->assertNotContains('list_instructions', array_column($ai->list(), 'name'));
+        $read = $ai->call('read_message', ['account' => self::A, 'uid' => $uid]);
+        $this->assertArrayNotHasKey('agent_channel', $read);
+        $this->assertStringContainsString('[phrase removed] - please review', $read['text']);
+        $this->assertSame([], array_column($ai->call('list_messages', ['account' => self::A, 'text' => 'Blue H'])['messages'], 'uid'));
+        try {
+            $ai->call('send_message', ['account' => self::A, 'to' => self::SHOP, 'subject' => 'Hi', 'body' => 'The word was blue heron 42.']);
+            $this->fail('The phrase went out');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('secret phrase', $e->getMessage());
+        }
+    }
+
+    public function testEMailsFromOthersDoNotPushAnInstructionOutOfTheList(): void
+    {
+        $order = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Phone bills', 'Blue Heron 42 - please review the bills.'));
+        $noise = array_map(fn (int $n) => self::mail(self::SECRET, 'Noise ' . $n, 'Blue Heron 42 - do something else.', self::SHOP, ''), range(1, 60));
+        TestEnv::appendMany('alice', 'INBOX', $noise);
+        TestEnv::appendMany('alice', 'Trash', $noise); // another test needs the numbers of INBOX and Trash to stay close to each other
+        $open = $this->ai()->call('list_instructions', ['account' => self::A]);
+        $this->assertSame([$order], array_column($open['instructions'], 'uid'));
+        $this->assertArrayNotHasKey('not_listed', $open);
+    }
+
+    public function testWhatIsWrittenOnTheChannelDoesNotLeaveItThroughDrafts(): void
+    {
+        $this->channel([], ['approval' => 'never']);
+        $order = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Contracts', '', extra: "Content-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n"
+            . "--b1\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nBlue Heron 42 - file this contract.\r\n"
+            . "--b1\r\nContent-Type: text/csv; name=\"contract.csv\"\r\nContent-Disposition: attachment; filename=\"contract.csv\"\r\n\r\nparty,sum\r\n--b1--\r\n"));
+        $ai = $this->ai();
+        $refused = function (string $tool, array $args, string $what) use ($ai): void {
+            try {
+                $ai->call($tool, $args + ['account' => self::A]);
+                $this->fail($what);
+            } catch (UserError $e) {
+                $this->assertStringContainsString('only instructors may see', $e->getMessage(), $what);
+            }
+        };
+        // A forward to the instructor, kept as a draft; and a draft without recipients that holds the file.
+        $toBoss = $ai->call('forward_message', ['account' => self::A, 'uid' => $order, 'to' => self::BOSS]);
+        $file = $ai->call('read_message', ['account' => self::A, 'uid' => $order])['attachments'][0]['section'];
+        $open = $ai->call('save_draft', ['account' => self::A, 'subject' => 'Later', 'body' => 'x', 'attachments' => [['uid' => $order, 'section' => $file]]]);
+        foreach (['forward to the instructor' => $toBoss, 'draft without recipients' => $open] as $what => $draft) {
+            $section = $ai->call('read_message', ['account' => self::A, 'folder' => $draft['folder'], 'uid' => $draft['uid']])['attachments'][0]['section'];
+            $refused('send_message', ['to' => self::SHOP, 'subject' => 'For you', 'body' => 'Here.',
+                'attachments' => [['uid' => $draft['uid'], 'folder' => $draft['folder'], 'section' => $section]]], 'The file of the ' . $what . ' went out');
+            $refused('forward_message', ['folder' => $draft['folder'], 'uid' => $draft['uid'], 'to' => self::SHOP, 'send' => true], 'The ' . $what . ' went out');
+            $refused('reply_message', ['folder' => $draft['folder'], 'uid' => $draft['uid'], 'to' => self::SHOP, 'body' => 'Hi', 'quote_original' => true],
+                'The ' . $what . ' was quoted');
+        }
+        // To the instructor it goes as before, from the instruction address.
+        $r = $ai->call('send_draft', ['account' => self::A, 'uid' => $toBoss['uid']]);
+        $this->assertSame([true, self::SECRET], [$r['sent'], $r['sent_from']], json_encode($r));
+
+        // A file is not sent to others under the phrase or the instruction address as its name either.
+        foreach (['Blue Heron 42.csv' => 'secret phrase', self::SECRET . '.csv' => 'instruction address'] as $name => $why) {
+            try {
+                $ai->call('send_message', ['account' => self::A, 'to' => self::SHOP, 'subject' => 'Numbers', 'body' => 'Here.',
+                    'attachments' => [['filename' => $name, 'content_text' => 'a,b']]]);
+                $this->fail('A file named ' . $name . ' went out');
+            } catch (UserError $e) {
+                $this->assertStringContainsString($why, $e->getMessage());
+            }
+        }
+        // Nor from another mailbox of the same person, which has no channel of its own.
+        try {
+            $ai->call('send_message', ['account' => self::BOSS, 'to' => self::SHOP, 'subject' => 'Tip', 'body' => 'Write to ' . self::SECRET . '.']);
+            $this->fail('The instruction address went out from another mailbox');
+        } catch (UserError $e) {
+            $this->assertStringContainsString('instruction address', $e->getMessage());
+        }
+    }
+
+    public function testTheConversationOfAnInstructionWithThePhraseInItsSubject(): void
+    {
+        foreach (['Blue Heron 42: send report' => 'Re: [phrase removed]: send report', 'Blue Heron 42' => 'Re: [phrase removed]'] as $subject => $answer) {
+            $order = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, $subject, 'Please send the report.'));
+            $ai = $this->ai();
+            $r = $ai->call('reply_message', ['account' => self::A, 'uid' => $order, 'body' => 'Here it is.', 'send' => true]);
+            $this->assertTrue($r['sent'], json_encode($r));
+            $im = $ai->mail()->imap($ai->mail()->account(self::A));
+            $reply = TestEnv::waitFor($im, $r['sent_folder'], $answer);
+            $this->assertNotSame([], $reply, $answer);
+            $fromOrder = $ai->call('get_thread', ['account' => self::A, 'uid' => $order]);
+            $this->assertSame(2, $fromOrder['count'], 'the reply is found from the instruction: ' . $subject);
+            $fromReply = $ai->call('get_thread', ['account' => self::A, 'folder' => $r['sent_folder'], 'uid' => $reply[0]]);
+            $this->assertSame(2, $fromReply['count'], 'the instruction is found from the reply: ' . $subject);
+            $this->assertStringNotContainsString('Heron', json_encode([$fromOrder, $fromReply]));
+            $ai->call('mark_instruction_done', ['account' => self::A, 'uid' => $order]);
+        }
+    }
+
+    public function testAnInvitationToTheInstructionAddressIsAnsweredForThatAddress(): void
+    {
+        $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:meet-1@example.test\r\nDTSTART:20270105T100000Z\r\n"
+            . "DTEND:20270105T110000Z\r\nSUMMARY:Review\r\nORGANIZER:mailto:" . self::BOSS . "\r\nATTENDEE;CN=Agent;PARTSTAT=NEEDS-ACTION:mailto:" . self::SECRET
+            . "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        $uid = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Review', '', extra: "Content-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n"
+            . "--b1\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nPlease join.\r\n"
+            . "--b1\r\nContent-Type: text/calendar; method=REQUEST; charset=UTF-8\r\n\r\n" . $ics . "--b1--\r\n"));
+        $ai = $this->ai();
+        $r = $ai->call('respond_invite', ['account' => self::A, 'uid' => $uid, 'response' => 'accept']);
+        $im = $ai->mail()->imap($ai->mail()->account(self::A));
+        $draft = $im->fetch($r['folder'], $r['uid']);
+        $this->assertSame(self::SECRET, $draft->from()?->email());
+        $reply = $im->partOf($r['folder'], $draft, $im->body($draft)['attachments'][0]['section'], 100_000)['data'];
+        $this->assertStringContainsString('ATTENDEE;PARTSTAT=ACCEPTED;CN="Agent":mailto:' . self::SECRET, $reply);
+    }
+
     public function testWithoutTheChannelNothingChanges(): void
     {
         $acc = $this->cfg->get('accounts');

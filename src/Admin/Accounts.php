@@ -226,8 +226,9 @@ final class Accounts
         $typed = Instructions::typed($agent);
         $text = fn (string $f) => is_string($agent[$f] ?? null) ? trim($agent[$f]) : '';
         $acc['agent'] = [
-            // Like passwords: never shown again, an empty field keeps it.
-            'phrase' => $typed['phrase'] !== '' ? $this->crypto->encrypt($typed['phrase']) : $base['agent']['phrase'],
+            // Like passwords: never shown again, an empty field keeps it. So does one that is too short: it would be kept
+            // in the form in progress and saved with the next click, when the field is empty again.
+            'phrase' => Instructions::longEnough($typed['phrase']) ? $this->crypto->encrypt($typed['phrase']) : $base['agent']['phrase'],
             'smtp_username' => $text('smtp_username'),
             'smtp_password' => $text('smtp_username') === '' ? ''
                 : ($text('smtp_password') !== '' ? $this->crypto->encrypt((string) $agent['smtp_password']) : $base['agent']['smtp_password']),

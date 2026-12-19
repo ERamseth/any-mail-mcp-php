@@ -6,6 +6,9 @@ namespace AnyMailMcp\Mail;
 use AnyMailMcp\FileStore;
 use AnyMailMcp\UserError;
 use Throwable;
+use ZBateson\MailMimeParser\Header\DateHeader;
+use ZBateson\MailMimeParser\IMessage;
+use ZBateson\MailMimeParser\Message;
 
 /**
  * Instructions by e-mail, for a mailbox an AI agent works with ("instruction channel").
@@ -19,8 +22,9 @@ use Throwable;
  *  - it is dated within the last MAX_AGE_DAYS days and was not marked done before (a genuine e-mail can be sent again unchanged).
  * Everything else is information, also when an instructor sends it to the general address.
  *
- * The agent never sees the phrase: it is cut from everything it reads (redact()), and e-mails that give the channel away – the
- * instruction address or the phrase – do not go to anyone but instructors (leak()). E-mails to instructors go out from the
+ * The agent never sees the phrase: it is cut from everything it reads (redact()), in every mailbox and also while the channel is
+ * switched off, and e-mails that give the channel away – the instruction address or the phrase – do not go to anyone but
+ * instructors (leak()), nor do the text and files of e-mails of the channel (internal()). E-mails to instructors go out from the
  * instruction address, to everyone else from the general address (sender()), so replies of instructors come back to the
  * instruction address and nobody else learns it. Instructors count as trusted senders of the mailbox (Account::trusts()).
  *
@@ -39,6 +43,14 @@ final class Instructions
     private const KEEP_DONE_DAYS = 30;
     private const REMOVED = '[phrase removed]';
     private const SPACE = '[\s\x{00A0}\x{2000}-\x{200B}\x{202F}\x{205F}\x{3000}]+';
+    /**
+     * Header lines an e-mail has once at most. A signature of the sender's domain covers the lowest one, a reader takes the topmost:
+     * with a second line put on top, a signed e-mail would say something its sender never wrote.
+     */
+    private const ONCE = ['to', 'cc', 'reply-to', 'subject', 'date', 'message-id'];
+    /** How many of the newest e-mails to the instruction address list_instructions looks at, and how many it lists of each kind. */
+    public const MAX_SCANNED = 2000;
+    public const MAX_LISTED = 50;
 
     /** Statuses an e-mail can have, see status(). */
     public const VERIFIED = 'verified_instruction';
@@ -121,10 +133,10 @@ final class Instructions
         if ($badCopies !== []) {
             $e[] = 'Copies only go to instructors: ' . implode(', ', $badCopies) . ' is not one.';
         }
-        if ($a['phrase'] === '') {
-            $e[] = 'Set the secret phrase.';
-        } elseif ($typed['phrase'] !== '' && mb_strlen($typed['phrase']) < self::MIN_PHRASE) {
+        if ($typed['phrase'] !== '' && !self::longEnough($typed['phrase'])) {
             $e[] = 'The secret phrase needs at least ' . self::MIN_PHRASE . ' characters.';
+        } elseif ($a['phrase'] === '') {
+            $e[] = 'Set the secret phrase.';
         }
         if (!$acc['plain_text']) {
             $e[] = 'Instructions by e-mail need "Extra plain text protection": without it the AI could read raw HTML and files, where the phrase cannot be hidden from it.';
@@ -133,6 +145,12 @@ final class Instructions
             $e[] = 'Instructions by e-mail need your mail server\'s name for the sender check: without it no instruction can be confirmed.';
         }
         return $e;
+    }
+
+    /** Whether a phrase someone typed may be saved. One that is too short is never kept, not even until the next step of a form. */
+    public static function longEnough(string $phrase): bool
+    {
+        return mb_strlen($phrase) >= self::MIN_PHRASE;
     }
 
     // ------------------------------------------------------------ sending
@@ -182,58 +200,89 @@ final class Instructions
     }
 
     /**
-     * Why an e-mail to someone who is no instructor must not go out, or null: it names the instruction address or holds the phrase,
-     * in a header, its text or a file. $acc must carry the decrypted phrase (see Account::withSecrets()).
+     * Why an e-mail must not go out, or null: it names an instruction address or holds a secret phrase – in a header, its text, a
+     * file or a file name – and not every recipient is an instructor of that channel.
+     * @param list<array{address: string, instructors: list<string>, phrase: string}> $channels see MailService::channels()
+     * @param list<string> $recipients
      */
-    public static function leak(array $acc, string $raw): ?string
+    public static function leak(array $channels, array $recipients, string $raw): ?string
     {
-        if (!self::active($acc)) {
+        $recipients = array_map('strtolower', $recipients);
+        $channels = array_filter($channels, fn ($c) => array_diff($recipients, $c['instructors']) !== []);
+        if ($channels === []) {
             return null;
         }
         try {
-            $all = implode("\n", self::texts($raw, withFrom: false));
+            $all = implode("\n", self::texts($raw));
         } catch (Throwable) {
             return 'This e-mail could not be checked for the instruction address and the phrase, so it is not sent to people who are no instructors.';
         }
-        if (stripos($all, $acc['agent']['address']) !== false) {
-            return 'This e-mail names the instruction address, which only instructors may know. Leave it out.';
-        }
-        if (self::find($acc['agent']['phrase'], $all, true)) {
-            return 'This e-mail holds the secret phrase of the instruction channel, which only instructors may know. Leave it out.';
+        foreach ($channels as $c) {
+            if ($c['address'] !== '' && self::names($all, $c['address'])) {
+                return 'This e-mail names the instruction address, which only instructors may know. Leave it out.';
+            }
+            if (self::find($c['phrase'], $all, true)) {
+                return 'This e-mail holds the secret phrase of the instruction channel, which only instructors may know. Leave it out.';
+            }
         }
         return null;
     }
 
     /**
-     * Everything readable in an e-mail: its headers (decoded), every part, and the text of its files and its HTML. As valid UTF-8,
-     * so that the patterns for the phrase never fail on the bytes of a picture.
+     * Whether a text names an address: as it is, not as the end of a longer address (ops@firm.com in devops@firm.com) or the
+     * start of another domain (firm.community). A dot may follow: the end of a sentence, or of a file's name.
+     */
+    private static function names(string $text, string $address): bool
+    {
+        return preg_match('/(?<![a-z0-9._%+\-])' . preg_quote($address, '/') . '(?![a-z0-9\-])/i', $text) === 1;
+    }
+
+    /**
+     * Everything readable in an e-mail: the headers of the e-mail and of each part (decoded; file names are among them), every
+     * part, and the text of its files, its attached e-mails and its HTML. As valid UTF-8, so that the patterns for the phrase
+     * never fail on the bytes of a picture.
      * @return list<string>
      * @throws Throwable when the e-mail cannot be read
      */
-    public static function texts(string $raw, bool $withFrom = true): array
+    public static function texts(string $raw): array
+    {
+        return self::textsOf(Message::from($raw, false));
+    }
+
+    /** @return list<string> */
+    private static function textsOf(IMessage $m): array
     {
         $texts = [];
-        $m = \ZBateson\MailMimeParser\Message::from($raw, false);
-        foreach ($m->getAllHeaders() as $h) {
-            if ($withFrom || strtolower($h->getName()) !== 'from') {
+        foreach ($m->getAllParts() as $p) {
+            foreach ($p->getAllHeaders() as $h) {
                 $texts[] = Mime::decodeHeader($h->getRawValue());
             }
-        }
-        foreach ($m->getAllParts() as $p) {
             if ($p->isMultiPart()) {
                 continue;
             }
-            $data = (string) $p->getContent();
-            $name = (string) ($p->getFilename() ?? '');
-            $texts[] = $data;
-            if ($name !== '') {
-                $r = AttachmentReader::text($data, $name);
-                $texts[] = is_string($r['text'] ?? null) ? $r['text'] : '';
-            } elseif (strtolower((string) $p->getContentType()) === 'text/html') {
-                $texts[] = Visible::fromHtml($data)[0];
-            }
+            // The name also from here: written in pieces (RFC 2231), no header line shows it whole.
+            array_push($texts, ...self::partTexts((string) ($p->getFilename() ?? ''), strtolower((string) $p->getContentType()), (string) $p->getContent()));
         }
-        return array_map(fn ($t) => mb_scrub($t, 'UTF-8'), $texts);
+        return array_map(Mime::toUtf8(...), $texts);
+    }
+
+    /**
+     * What can be read in a part or file of an e-mail: its name, its content, and the text a reader gets of it (of a file, an
+     * attached e-mail or HTML).
+     * @param string $type its content type, lower case
+     * @return list<string>
+     */
+    public static function partTexts(string $name, string $type, string $data): array
+    {
+        $texts = [$name, $data];
+        if ($type === 'message/rfc822' || $name !== '') {
+            $r = AttachmentReader::text($data, $type === 'message/rfc822' ? 'e-mail.eml' : $name);
+            $texts[] = is_string($r['text'] ?? null) ? $r['text'] : '';
+        }
+        if ($type === 'text/html') {
+            $texts[] = Visible::fromHtml($data)[0];
+        }
+        return $texts;
     }
 
     /**
@@ -241,28 +290,82 @@ final class Instructions
      * The server searches e-mails as they are, phrase included: an agent that searches for "B", "Bl", "Blu" … and sees
      * whether the instruction e-mail turns up could spell out the phrase letter by letter. An e-mail without a phrase keeps
      * the server's answer; one that cannot be read is not found.
+     *
+     * Each word has to stand in the field it was searched in, in text every mail server searches there (see searched()): were
+     * it only found in text the server did not search, the e-mail would turn up exactly when the word is part of the phrase.
      * @param list<string> $phrases
-     * @param list<string> $terms
+     * @param array<string, string> $filters the words by search field (Imap::TEXT_FILTERS)
      */
-    public static function stillFound(array $phrases, string $raw, array $terms): bool
+    public static function stillFound(array $phrases, string $raw, array $filters): bool
     {
         try {
-            $all = implode("\n", self::texts($raw));
+            $m = Message::from($raw, false);
+            $all = implode("\n", self::textsOf($m));
+            if (self::redact($phrases, $all) === $all) {
+                return true;
+            }
+            $searched = self::searched($m, $phrases);
         } catch (Throwable) {
             return false;
         }
-        $cut = self::redact($phrases, $all);
-        if ($cut === $all) {
-            return true;
-        }
-        $flat = fn (string $s) => mb_strtolower(preg_replace('/' . self::SPACE . '/u', ' ', $s) ?? $s);
-        $cut = $flat($cut);
-        foreach ($terms as $t) {
-            if (!str_contains($cut, $flat(trim($t)))) {
+        foreach ($filters as $field => $word) {
+            $word = strtolower(trim($word));
+            $found = false;
+            foreach ($searched[$field] ?? [] as $place) {
+                $found = $found || array_filter($place, fn ($text) => !str_contains($text, $word)) === [];
+            }
+            if (!$found) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * The text of an e-mail that a mail server searches for each search field, with the phrases cut out and in lower case: the
+     * header lines, decoded, and for "body" the parts written as text. Only what every server searches: no other header lines,
+     * no files, and words in upper and lower case as ASCII has them. Servers search HTML as it is written or as the text it
+     * shows, so a word has to be in both; and as a phrase can be written across tags there, where it is not found as a whole,
+     * HTML as it is written counts without any word of a phrase.
+     * @param list<string> $phrases
+     * @return array<string, list<list<string>>> by field: places, each a list of texts that all have to hold a word
+     */
+    private static function searched(IMessage $m, array $phrases): array
+    {
+        $cut = fn (string $text) => strtolower((string) self::redact($phrases, Mime::toUtf8($text)));
+        // Words of three letters and more: without the short ones ("a", "to") hardly a word of the text would be left to find.
+        $words = array_filter(array_merge(...array_map(self::words(...), $phrases)), fn ($w) => mb_strlen($w) >= 3);
+        $words = $words === [] ? '/(?!)/' : '/' . implode('|', array_map(fn ($w) => preg_quote($w, '/'), $words)) . '/iu';
+        $line = fn (string $name) => [[$cut(Mime::decodeHeader((string) preg_replace('/\r?\n(?=[ \t])/', '', (string) $m->getHeader($name)?->getRawValue())))]];
+        $body = [];
+        foreach ($m->getAllParts() as $p) {
+            $type = strtolower((string) $p->getContentType());
+            $text = (string) $p->getContent();
+            if ($type === 'text/plain') {
+                $body[] = [$cut($text)];
+            } elseif ($type === 'text/html') {
+                $body[] = [$cut((string) preg_replace($words, ' ', Mime::toUtf8($text))), $cut(Visible::fromHtml($text)[0])];
+            }
+        }
+        $by = ['from' => $line('from'), 'to' => $line('to'), 'cc' => $line('cc'), 'subject' => $line('subject'), 'body' => $body];
+        return $by + ['text' => array_merge(...array_values($by))];
+    }
+
+    /**
+     * What to search subjects for to find the e-mails of a conversation. Replies carry the subject with the phrase cut out (see
+     * Outbox::composeRelated()): the subject as it stands does not find them, and theirs does not find the e-mail they answer.
+     * @param list<string> $phrases
+     * @return list<string>
+     */
+    public static function subjectSearches(array $phrases, string $subject): array
+    {
+        $pieces = array_map('trim', explode(self::REMOVED, (string) self::redact($phrases, $subject)));
+        if (count($pieces) === 1) {
+            return [$subject];
+        }
+        usort($pieces, fn ($a, $b) => mb_strlen($b) <=> mb_strlen($a));
+        // The rest of the subject finds both; where a phrase is all there is, the replies and the e-mails with a phrase.
+        return mb_strlen($pieces[0]) >= 4 ? [$pieces[0]] : [self::REMOVED, ...$phrases];
     }
 
     /** The longest word of a phrase: every e-mail that holds the phrase holds it, so the mail server can find them all. */
@@ -278,16 +381,52 @@ final class Instructions
     /** Whether the instruction address is among the To and Cc addresses of an e-mail. */
     public static function addressedTo(array $acc, string $head): bool
     {
-        if (!self::active($acc)) {
-            return false;
-        }
+        return self::active($acc) && in_array($acc['agent']['address'], self::addresses(self::header($head), ['to', 'cc']), true);
+    }
+
+    /**
+     * Whether an e-mail belongs to the instruction channel, so that its text and files go to instructors only: it was sent to the
+     * instruction address or from it, or the mailbox wrote it with text or files of such an e-mail (Mime::CHANNEL: a draft
+     * shows neither address before it has recipients).
+     */
+    public static function internal(array $acc, string $head): bool
+    {
+        return self::active($acc) && (preg_match('/^' . Mime::CHANNEL . '[ \t]*:/mi', $head) === 1
+            || in_array($acc['agent']['address'], self::addresses(self::header($head), ['to', 'cc', 'from']), true));
+    }
+
+    /** A header block, parsed; null if it cannot be read. */
+    private static function header(string $head): ?IMessage
+    {
         try {
-            $m = \ZBateson\MailMimeParser\Message::from(rtrim($head) . "\r\n\r\n", false);
-            $all = array_merge(Mime::headerAddresses($m->getHeader('to')), Mime::headerAddresses($m->getHeader('cc')));
+            return Message::from(rtrim($head) . "\r\n\r\n", false);
         } catch (Throwable) {
-            return false;
+            return null;
         }
-        return in_array($acc['agent']['address'], array_map('strtolower', $all), true);
+    }
+
+    /** Every address in the header lines with these names, lower case. @param list<string> $names @return list<string> */
+    private static function addresses(?IMessage $m, array $names): array
+    {
+        $all = [];
+        foreach ($m === null ? [] : $names as $name) {
+            foreach ($m->getAllHeadersByName($name) as $h) {
+                $all = array_merge($all, Mime::headerAddresses($h));
+            }
+        }
+        return array_map('strtolower', $all);
+    }
+
+    /** The name of a header line an e-mail has more than once although it may have one only (see ONCE), or null. */
+    private static function repeated(string $head): ?string
+    {
+        $count = array_count_values(array_map(fn ($line) => strtolower(trim((string) strstr($line, ':', true))), Mime::headerLines($head)));
+        foreach (self::ONCE as $name) {
+            if (($count[$name] ?? 0) > 1) {
+                return $name;
+            }
+        }
+        return null;
     }
 
     /**
@@ -307,9 +446,11 @@ final class Instructions
         $problem = match (true) {
             $from === null => 'it has no single sender address',
             !self::isInstructor($acc, $from) => $from . ' is not an instructor of this mailbox',
+            ($twice = self::repeated($head)) !== null => 'it has more than one ' . $twice . ' line, and the sender\'s signature covers one',
             default => SenderCheck::problem($head, $from, $acc['safety']['auth_server']),
         };
-        if (!self::addressedTo($acc, $head)) {
+        $parsed = self::header($head);
+        if (!in_array($acc['agent']['address'], self::addresses($parsed, ['to', 'cc']), true)) {
             return $problem === null ? ['status' => self::INFORMATION, 'from' => $from, 'keys' => []] : null;
         }
         if ($problem !== null) {
@@ -332,7 +473,9 @@ final class Instructions
         if (!self::find($acc['agent']['phrase'], $subject . "\n" . $text, false)) {
             return $unverified('it does not hold the agreed phrase');
         }
-        $date = strtotime((string) ($h['date'] ?? '')) ?: null;
+        // As a mail program reads it: with a comment behind the time zone, say, which strtotime() does not take.
+        $date = $parsed?->getHeader('date');
+        $date = $date instanceof DateHeader ? $date->getDateTime()?->getTimestamp() : null;
         if ($date === null) {
             return $unverified('it has no readable date');
         }
@@ -341,7 +484,6 @@ final class Instructions
         }
         return ['status' => self::VERIFIED, 'from' => $from, 'keys' => $keys];
     }
-
     /** What the agent is told about an e-mail with this status (see status()). */
     public static function note(array $status, string $instructionAddress): string
     {
@@ -387,12 +529,21 @@ final class Instructions
     public static function find(string $phrase, string $text, bool $anyCase): bool
     {
         $re = self::pattern($phrase, $anyCase);
-        return $re !== null && preg_match($re, $text) === 1;
+        return $re !== null && preg_match($re, Mime::toUtf8($text)) === 1;
+    }
+
+    /** Whether one of the texts holds one of the phrases, in any case. @param list<string> $phrases */
+    public static function holds(array $phrases, string ...$texts): bool
+    {
+        $texts = array_map(Mime::toUtf8(...), array_values($texts));
+        return $texts !== self::redact($phrases, $texts);
     }
 
     /**
      * Cuts the phrases out of every text in $value (arrays walked through), in any case – an agent must not learn even a
-     * phrase that is off by one capital letter. Image data is left as it is: a picture cannot be searched.
+     * phrase that is off by one capital letter. Image data is left as it is: a picture cannot be searched. Files as base64 are
+     * left too, so they are not given where they hold a phrase (see MailService::getAttachment()).
+     * Text that is not UTF-8 is read as Mime::toUtf8() reads it, as the patterns fail on it otherwise.
      * @param list<string> $phrases
      */
     public static function redact(array $phrases, mixed $value): mixed
@@ -408,10 +559,11 @@ final class Instructions
                 }
                 return $v;
             }
-            if (!is_string($v) || in_array($key, ['image_data', 'content_base64'], true)) {
+            if (!is_string($v) || $v === '' || in_array($key, ['image_data', 'content_base64'], true)) {
                 return $v;
             }
-            return preg_replace($patterns, self::REMOVED, $v) ?? $v;
+            return preg_replace($patterns, self::REMOVED, Mime::toUtf8($v)) ?? self::REMOVED; // never the text as it was
+
         };
         return $walk($value);
     }

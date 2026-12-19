@@ -38,6 +38,9 @@ final class Invites
             $org = (string) (($m->replyTo() ?? $m->from())?->email() ?? '');
         }
         $org = Mime::address($org);
+        // The answer counts for the address that was invited: the instruction address, if an instructor invited that one.
+        $invited = array_map('strtolower', array_column($inv['attendees'], 'email'));
+        $attendee = array_values(array_intersect(Instructions::ownAddresses($acc), $invited))[0] ?? Instructions::sender($acc, [$org]);
         $verb = I18n::t($acc['language'], 'invite.' . $response);
         $c = [
             'to' => [$org], 'cc' => [], 'bcc' => [],
@@ -45,7 +48,7 @@ final class Invites
             'body' => $verb . ': ' . $inv['summary'] . ($comment ? "\n\n" . $comment : ''),
             'html' => null,
             'attachments' => [['name' => 'invite.ics', 'mime' => 'text/calendar; method=REPLY; charset=UTF-8',
-                'data' => Invite::reply($inv, $acc['email'], $map[$response], $comment)]],
+                'data' => Invite::reply($inv, $attendee, $map[$response], $comment)]],
         ];
         $out = ['invite' => Invite::public($inv), 'response' => $map[$response], 'organizer' => $org];
         if ($send) {

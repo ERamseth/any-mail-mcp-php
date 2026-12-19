@@ -66,15 +66,20 @@ with the same connector URL. Claude then shows them only their mailboxes.</p>
   <li><b>What counts as an instruction:</b> an e-mail to the instruction address, from one of the <i>instructors</i> you list, that your mail
     server confirmed comes from them (the same check as for attachments, so the mail server's name must be set), holding the <i>secret phrase</i>
     exactly – upper and lower case count – in its subject or text, and dated within the last <?= AnyMailMcp\Mail\Instructions::MAX_AGE_DAYS ?> days.
+    An e-mail with two To, Cc, Subject, Date or Message-ID lines does not count: a second line can be put on top of a genuine e-mail.
     Everything else is information, also what instructors send to the general address. Type the phrase into every instruction; it is never quoted back.</li>
   <li><b>The agent never sees the phrase:</b> it is cut from everything it reads, in upper or lower case and with any spacing between its
-    words (written differently, for example with dashes between the letters, it is not recognised). Searches do not give it away either: an
-    e-mail is only found by words the agent could read in it, not by a piece of the phrase. An e-mail from an instructor without the
+    words (written differently, for example with dashes between the letters, it is not recognised) – in every mailbox of this installation,
+    and also while the channel is switched off, as the phrase is kept until you set another one. Searches do not give it away either: an
+    e-mail that holds the phrase is only found by words that stand outside of it, in the field that was searched. For that, a search for
+    words looks into the newest <?= AnyMailMcp\Mail\MailService::MAX_RECHECKED ?> e-mails of a folder that hold the longest word of the phrase and leaves out older ones, so give the
+    phrase a word that is rare in your e-mails, such as a made-up name. An e-mail from an instructor without the
     phrase is marked as such, and the agent may answer that it could not verify it. E-mails from anyone else to the instruction address are
     marked as not verified, and the agent is told not to answer them.</li>
   <li><b>Two sender addresses:</b> the agent writes to instructors from the instruction address and to everyone else from the general address,
-    never both in one e-mail. E-mails to outsiders that name the instruction address or hold the phrase are not sent, and an instruction is never
-    forwarded or quoted to them. Instructors count as trusted: their attachments open, and e-mails to them need no approval. E-mails to new
+    never both in one e-mail. E-mails to outsiders that name the instruction address or hold the phrase are not sent, from whichever of your
+    mailboxes, and what is written on the instruction channel – an instruction, the agent's answers and drafts, their files – is never
+    forwarded, quoted or attached to them. Instructors count as trusted: their attachments open, and e-mails to them need no approval. E-mails to new
     outsiders still wait under <b>Approvals</b> – the agent tells you and sends you the link.</li>
   <li><b>Copies:</b> instructors you choose get a copy of every e-mail the mailbox sends: a separate e-mail from the instruction address with
     the sent e-mail attached, so a reply to it reaches nobody else.</li>

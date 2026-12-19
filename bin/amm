@@ -176,7 +176,7 @@ switch ($cmd) {
         }
         $typed = Instructions::typed($input);
         $address = $typed['address'];
-        $new = ['phrase' => $typed['phrase'] !== '' ? $crypto->encrypt($typed['phrase']) : $ag['phrase']] + ($address !== '' ? $typed : ['address' => '']) + $ag;
+        $new = ['phrase' => Instructions::longEnough($typed['phrase']) ? $crypto->encrypt($typed['phrase']) : $ag['phrase']] + ($address !== '' ? $typed : ['address' => '']) + $ag;
         $check = Account::normalize(['agent' => $new] + $a);
         if (($problems = Instructions::settingsProblems($check, $typed)) !== []) {
             fwrite(STDERR, "Not saved:\n- " . implode("\n- ", $problems) . "\n");

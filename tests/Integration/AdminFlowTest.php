@@ -151,6 +151,21 @@ final class AdminFlowTest extends TestCase
         $acc = \AnyMailMcp\Account::withSecrets($cfg->account('alice@example.test'), new \AnyMailMcp\Crypto($this->dataDir));
         $this->assertSame(['Blue Heron 42', ['bob@example.test']], [$acc['agent']['phrase'], $acc['agent']['copies']]);
         $this->assertTrue(\AnyMailMcp\Mail\Instructions::active($acc));
+        // A phrase that is too short is refused, and not kept in the form for the next click either.
+        $saved = fn () => \AnyMailMcp\Account::withSecrets(\AnyMailMcp\Config::load(dirname(__DIR__, 2))->account('alice@example.test'),
+            new \AnyMailMcp\Crypto($this->dataDir))['agent']['phrase'];
+        $channel = ['plain_text' => '1', 'safety' => ['auth_server' => 'mx.example.test']];
+        [$st, , $html] = $this->http('POST', $edit, $form(3465) + $channel + ['agent' => ['phrase' => 'abc'] + $agent]);
+        $this->assertSame(400, $st);
+        $this->assertStringContainsString('at least 8 characters', $html);
+        [$st] = $this->http('POST', $edit, $form(3465) + $channel + ['agent' => $agent]);
+        $this->assertSame(302, $st);
+        $this->assertSame('Blue Heron 42', $saved());
+        [$st] = $this->http('POST', $edit, ['action' => 'find_server'] + $form(3465) + $channel + ['agent' => ['phrase' => 'abc'] + $agent]);
+        $this->assertSame(200, $st);
+        [$st] = $this->http('POST', $edit, $form(3465) + $channel + ['agent' => $agent]);
+        $this->assertSame(302, $st);
+        $this->assertSame('Blue Heron 42', $saved(), 'typed before "Find it", then saved with the field empty');
         [$st] = $this->http('POST', $edit, $form(3465) + ['plain_text' => '1', 'safety' => ['auth_server' => 'mx.example.test'], 'agent' => ['address' => ''] + $agent]);
         $this->assertSame(302, $st);
         $this->assertFalse(\AnyMailMcp\Mail\Instructions::active(\AnyMailMcp\Config::load(dirname(__DIR__, 2))->account('alice@example.test')));

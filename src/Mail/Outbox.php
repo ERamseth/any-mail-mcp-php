@@ -150,6 +150,11 @@ final class Outbox
             throw new UserError('This draft is from ' . $from[0] . ', but an e-mail to these recipients goes out from ' . $expected
                 . ' (e-mails to instructors from the instruction address, to everyone else from the general address). Save it again with save_draft (replace_uid ' . $uid . ').');
         }
+        // A draft with text or files of the instruction channel that got its recipients in a mail program.
+        if (Instructions::internal($acc, $head) && ($outsiders = Instructions::outsiders($acc, $rcpt)) !== []) {
+            throw new UserError('This draft carries text or files of an e-mail to the instruction address, which only instructors may see, and '
+                . implode(', ', $outsiders) . ' is none. Write a new e-mail with only what they need to know.');
+        }
         if ($acc['plain_text'] && \ZBateson\MailMimeParser\Message::from($raw, false)->getHtmlPartCount() > 0) {
             throw new UserError('This mailbox sends plain text only, and this draft has an HTML version. '
                 . 'Write it again as text with save_draft (replace_uid ' . $uid . '), or the user sends it from their mail program.');
@@ -230,8 +235,8 @@ final class Outbox
             $args['body'] = ' ';
         }
         $c = $this->compose($acc, $args);
-        // What was sent to the instruction address stays between the instructors and the agent.
-        $c['instruction_source'] = Instructions::addressedTo($acc, $m->head());
+        // What is written on the instruction channel stays between the instructors and the agent.
+        $c['instruction_source'] = Instructions::internal($acc, $m->head());
 
         if (!$forward) {
             $ids = Mime::messageIds($h['message-id'] ?? '');
@@ -281,9 +286,10 @@ final class Outbox
         }
         $recipients = array_merge($c['to'], $c['cc'], $c['bcc']);
         $outsiders = Instructions::outsiders($acc, $recipients);
-        // From an e-mail to the instruction address: quoted or forwarded (composeRelated()), or one of its files (MailService::file()).
-        $fromInstruction = ($c['instruction_source'] ?? false) || in_array(true, array_column($c['attachments'], 'instruction'), true);
-        if ($fromInstruction && $outsiders !== []) {
+        // From an e-mail of the instruction channel: quoted or forwarded (composeRelated()), or one of its files (MailService::file()).
+        // The e-mail written here is marked as one too, so that it is not the way around: as a draft it may have no recipients yet.
+        $c['channel'] = ($c['instruction_source'] ?? false) || in_array(true, array_column($c['attachments'], 'instruction'), true);
+        if ($c['channel'] && $outsiders !== []) {
             throw new UserError('This e-mail passes on text or files of an e-mail to the instruction address, which only instructors may see, to '
                 . implode(', ', $outsiders) . '. Write a new e-mail with only what they need to know.');
         }
@@ -299,7 +305,7 @@ final class Outbox
     private function deliver(array $acc, string $message, array $recipients, ?array $draft = null): array
     {
         $recipients = array_values(array_unique(array_map('strtolower', $recipients)));
-        if (Instructions::outsiders($acc, $recipients) !== [] && ($leak = Instructions::leak($acc, $message)) !== null) {
+        if (($leak = Instructions::leak($this->mail->channels(), $recipients, $message)) !== null) {
             throw new UserError($leak);
         }
         if ($this->guard !== null) {

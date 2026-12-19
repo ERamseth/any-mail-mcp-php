@@ -13,7 +13,8 @@ use finfo;
  *
  * Compose array: to, cc, bcc (string[]), subject, body (plain text), html (?string),
  * in_reply_to, references (string[] of <message-ids>), attachments (list of
- * [name, mime, data]), inline (list of [cid, name, mime, data] for multipart/related).
+ * [name, mime, data]), inline (list of [cid, name, mime, data] for multipart/related),
+ * channel (true: the e-mail carries text or files of the instruction channel, see CHANNEL).
  */
 final class Mime
 {
@@ -24,6 +25,11 @@ final class Mime
      * closed in the copy too – in Drafts, in Sent and where the e-mail arrives (see MailService::attachmentsClosed()).
      */
     public const UNCONFIRMED = 'X-Unconfirmed-Attachments';
+    /**
+     * Header of an e-mail that carries text or files of an e-mail to the instruction address of the mailbox: what is taken from
+     * it goes to instructors only, like what is taken from the original (see Instructions::internal()).
+     */
+    public const CHANNEL = 'X-Instruction-Channel';
 
     public static function build(string $fromEmail, string $fromName, array $c): string
     {
@@ -59,6 +65,9 @@ final class Mime
         );
         if (self::unconfirmed($c)) {
             $headers[] = self::UNCONFIRMED . ': yes'; // goes out with the e-mail, so the files stay closed wherever it arrives
+        }
+        if ($c['channel'] ?? false) {
+            $headers[] = self::CHANNEL . ': yes';
         }
 
         $part = self::textPart('plain', $body);
@@ -136,8 +145,10 @@ final class Mime
             }
         }
         $head = '--' . $boundary . "\r\nContent-Type: " . $att['mime'] . ";\r\n name=" . $quoted . "\r\n" . $disp;
-        if ($att['mime'] === 'message/rfc822' && preg_match('/[^\x01-\x7f]|[^\r\n]{999}/', $att['data']) === 0) {
+        if ($att['mime'] === 'message/rfc822' && !($att['unconfirmed'] ?? false) && preg_match('/[^\x01-\x7f]|[^\r\n]{999}/', $att['data']) === 0) {
             // An attached e-mail as it is (RFC 2046, 5.2.1 allows no base64 there); one with 8-bit text is still sent as base64.
+            // So is one that was passed on unread: it is known again by its bytes (MailService::rememberPassedOn()), and
+            // writing it as lines changes the line ends.
             return $head . "\r\nContent-Transfer-Encoding: 7bit\r\n\r\n" . rtrim(str_replace(["\r\n", "\n"], ["\n", "\r\n"], $att['data']), "\r\n") . "\r\n";
         }
         return $head . "\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($att['data']), 76, "\r\n");

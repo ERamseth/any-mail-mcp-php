@@ -485,16 +485,30 @@ final class Imap
         return $this->query($folder)->withHeaders()->withFlags()->withBody()->byUids([$uid])->first() ?? throw self::notFound($folder, $uid);
     }
 
+    /** The size of each message in bytes; UIDs that no longer exist are left out. @return array<int, int> by UID */
+    public function sizes(string $folder, array $uids): array
+    {
+        if ($uids === []) {
+            return [];
+        }
+        $this->folder($folder)->select();
+        $by = [];
+        foreach ($this->query($folder)->withSize()->byUids($uids) as $m) {
+            $by[$m->uid()] = (int) $m->size();
+        }
+        return $by;
+    }
+
     /**
      * Complete messages as text, one after the other; UIDs that no longer exist are left out. They are fetched a few megabytes
      * at a time, so that many large messages never sit in memory together.
+     * @param array<int, int> $sizes the messages: their sizes by UID, see sizes()
      * @return \Generator<int, string> by UID
      */
-    public function raws(string $folder, array $uids, int $bytesAtOnce = 4_000_000): \Generator
+    public function raws(string $folder, array $sizes, int $bytesAtOnce = 4_000_000): \Generator
     {
         $batch = [];
         $bytes = 0;
-        $sizes = array_map(fn (MessageInterface $m) => (int) $m->size(), $this->fetchMany($folder, $uids, false));
         foreach (array_keys($sizes) as $i => $uid) {
             $batch[] = $uid;
             $bytes += $sizes[$uid];

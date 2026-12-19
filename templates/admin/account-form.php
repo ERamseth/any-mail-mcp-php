@@ -114,7 +114,8 @@ IMAP is for reading, SMTP for sending.</p>
     <label for="ag-phrase">Secret phrase <span class="muted">(<?= $ag['phrase'] !== '' ? 'saved; leave empty to keep it' : 'at least ' . AnyMailMcp\Mail\Instructions::MIN_PHRASE . ' characters' ?>)</span></label>
     <input id="ag-phrase" type="password" name="agent[phrase]" autocomplete="new-password">
     <p class="hint">Instructors write it into the subject or text of every instruction, exactly as set here: upper and lower case count, line breaks
-      do not. Avoid quotes and apostrophes, which phones turn into curly ones. The agent never sees it: it is cut from everything it reads, and
+      do not. Avoid quotes and apostrophes, which phones turn into curly ones, and give it a word that is rare in your e-mails, such as a
+      made-up name. The agent never sees it: it is cut from everything it reads, and
       e-mails holding it or the instruction address do not go to anyone but instructors. Instructions count for <?= AnyMailMcp\Mail\Instructions::MAX_AGE_DAYS ?> days.</p>
     <label for="ag-copies">Copy of every sent e-mail to <span class="muted">(optional; instructors, one per line)</span></label>
     <textarea id="ag-copies" name="agent[copies]" rows="2" style="min-height:50px"><?= $e(implode("\n", $ag['copies'])) ?></textarea>
