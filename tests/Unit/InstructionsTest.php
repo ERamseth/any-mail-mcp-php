@@ -234,6 +234,14 @@ final class InstructionsTest extends TestCase
                 $this->assertFalse($found([$field => $probe]), 'a piece of the phrase in ' . $field . ': ' . $probe);
             }
         }
+        // The marker that is shown instead of the phrase is no text of the e-mail: a word of it would be found wherever the
+        // phrase holds it ("h" is in "Heron" and in "[phrase removed]", and nowhere else in the subject).
+        foreach (['h', 'ph', 'e r', 'removed', '[phrase removed]', '] bills'] as $probe) {
+            $this->assertFalse($found(['subject' => $probe]), 'a piece of the marker: ' . $probe);
+        }
+        $this->assertFalse($found(['body' => 'removed']));
+        $this->assertFalse($found(['text' => 'phrase removed']));
+        $this->assertSame('a | b', Instructions::redact([self::PHRASE], 'a blue heron 42 b', '|'), 'what stands in its place can be chosen');
         // A word counts in the field it was searched in: "lu" is in the text ("values"), not in the subject apart from the phrase.
         $this->assertTrue($found(['text' => 'lu']));
         $this->assertTrue($found(['body' => 'lu']));
@@ -244,7 +252,6 @@ final class InstructionsTest extends TestCase
         $this->assertTrue($found(['from' => 'the boss', 'to' => 'ORDERS@', 'text' => 'boss@corp.test']));
         $this->assertTrue($found(['text' => 'phone bills']), 'what the agent can read');
         $this->assertFalse($found(['text' => 'phone', 'body' => 'heron']), 'every word must be found');
-        $this->assertTrue($found(['subject' => '[phrase removed]']), 'what the agent sees in its place');
         // Only text every mail server searches counts: not the files, nor their names.
         $this->assertFalse($found(['text' => 'lagoon']));
         $this->assertFalse($found(['text' => 'csv']));
@@ -328,13 +335,15 @@ final class InstructionsTest extends TestCase
     public function testConversationsAreFoundAlthoughRepliesCarryNoPhrase(): void
     {
         $p = [self::PHRASE];
-        $this->assertSame(['send report'], Instructions::subjectSearches($p, 'send report'));
-        $this->assertSame([': send report'], Instructions::subjectSearches($p, 'Blue Heron 42: send report'), 'what the reply still has');
-        $this->assertSame([': send report'], Instructions::subjectSearches($p, '[phrase removed]: send report'), 'and from the reply');
-        $this->assertSame(['report for March'], Instructions::subjectSearches($p, 'Bills blue heron 42 report for March'));
-        $this->assertSame(['[phrase removed]', self::PHRASE], Instructions::subjectSearches($p, 'Blue Heron 42'), 'a phrase is all there is');
-        $this->assertSame(['[phrase removed]', self::PHRASE], Instructions::subjectSearches($p, '[phrase removed] !'));
-        $this->assertSame(['Blue Heron 42'], Instructions::subjectSearches([], 'Blue Heron 42'));
+        // Text of the subject is searched like any words (true): an agent can write a draft with any subject.
+        $this->assertSame([['send report'], true], Instructions::subjectSearches($p, 'send report'));
+        $this->assertSame([[': send report'], true], Instructions::subjectSearches($p, 'Blue Heron 42: send report'), 'what the reply still has');
+        $this->assertSame([[': send report'], true], Instructions::subjectSearches($p, '[phrase removed]: send report'), 'and from the reply');
+        $this->assertSame([['report for March'], true], Instructions::subjectSearches($p, 'Bills blue heron 42 report for March'));
+        $this->assertSame([['heron'], true], Instructions::subjectSearches($p, '[phrase removed] heron'), 'a piece of the phrase typed behind the marker');
+        $this->assertSame([['[phrase removed]', self::PHRASE], false], Instructions::subjectSearches($p, 'Blue Heron 42'), 'a phrase is all there is');
+        $this->assertSame([['[phrase removed]', self::PHRASE], false], Instructions::subjectSearches($p, '[phrase removed] !'));
+        $this->assertSame([['Blue Heron 42'], true], Instructions::subjectSearches([], 'Blue Heron 42'));
     }
 
     public function testWhatIsWrittenOnTheChannelStaysOnIt(): void

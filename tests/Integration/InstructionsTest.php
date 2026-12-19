@@ -425,6 +425,33 @@ final class InstructionsTest extends TestCase
         }
     }
 
+    /**
+     * A draft keeps its place in a conversation when it is replaced, with any subject the agent writes; and get_thread
+     * searches for the subject. Whether the instruction turns up must not tell whether its subject holds that text.
+     */
+    public function testADraftCannotAskWhetherASubjectHoldsAPieceOfThePhrase(): void
+    {
+        $order = TestEnv::append('alice', 'INBOX', self::mail(self::SECRET, 'Blue Heron 42 Order toner', 'Please order toner.'));
+        $ai = $this->ai();
+        $draft = $ai->call('reply_message', ['account' => self::A, 'uid' => $order, 'body' => 'Will do.']);
+        $thread = function (string $subject) use ($ai, &$draft): array {
+            $draft = $ai->call('save_draft', ['account' => self::A, 'to' => self::BOSS, 'subject' => $subject, 'body' => 'Will do.', 'replace_uid' => $draft['uid']]);
+            return $ai->call('get_thread', ['account' => self::A, 'folder' => $draft['folder'], 'uid' => $draft['uid']]);
+        };
+        $this->assertSame(2, $thread('Order toner')['count'], 'by what the subject holds apart from the phrase, the instruction is found');
+        $this->assertSame(2, $thread('[phrase removed] Order toner')['count']);
+        foreach (['n 42 Order toner', '2 Order toner', 'Heron', 'blue h', '[phrase removed] heron', '[phrase removed] 42 Order toner'] as $guess) {
+            $this->assertSame(1, $thread($guess)['count'], 'a right guess finds the draft alone: ' . $guess);
+        }
+        $this->assertSame(1, $thread('n 43 Order toner')['count'], 'like a wrong one');
+
+        // The marker is no text of the subject: "h" is in "Heron" and in "[phrase removed]", and nowhere else.
+        $list = fn (string $word) => array_column($ai->call('list_messages', ['account' => self::A, 'subject' => $word])['messages'], 'uid');
+        $this->assertContains($order, $list('toner'));
+        $this->assertNotContains($order, $list('h'));
+        $this->assertNotContains($order, $list('ph'));
+    }
+
     public function testAnInvitationToTheInstructionAddressIsAnsweredForThatAddress(): void
     {
         $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:meet-1@example.test\r\nDTSTART:20270105T100000Z\r\n"

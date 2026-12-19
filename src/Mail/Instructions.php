@@ -332,7 +332,9 @@ final class Instructions
      */
     private static function searched(IMessage $m, array $phrases): array
     {
-        $cut = fn (string $text) => strtolower((string) self::redact($phrases, Mime::toUtf8($text)));
+        // Cut to a character no search word can hold: the marker that is shown instead of a phrase is text of its own, and a
+        // word found in it ("removed", "v") would be found wherever the phrase holds it.
+        $cut = fn (string $text) => strtolower((string) self::redact($phrases, Mime::toUtf8($text), "\0"));
         // Words of three letters and more: without the short ones ("a", "to") hardly a word of the text would be left to find.
         $words = array_filter(array_merge(...array_map(self::words(...), $phrases)), fn ($w) => mb_strlen($w) >= 3);
         $words = $words === [] ? '/(?!)/' : '/' . implode('|', array_map(fn ($w) => preg_quote($w, '/'), $words)) . '/iu';
@@ -354,18 +356,20 @@ final class Instructions
     /**
      * What to search subjects for to find the e-mails of a conversation. Replies carry the subject with the phrase cut out (see
      * Outbox::composeRelated()): the subject as it stands does not find them, and theirs does not find the e-mail they answer.
+     * Text of the subject is text an agent can choose (it writes drafts), so a search for it is one for words like any other
+     * and needs the check of stillFound(); the phrases and the marker are not.
      * @param list<string> $phrases
-     * @return list<string>
+     * @return array{0: list<string>, 1: bool} what to search for, and whether that is text of the subject
      */
     public static function subjectSearches(array $phrases, string $subject): array
     {
         $pieces = array_map('trim', explode(self::REMOVED, (string) self::redact($phrases, $subject)));
         if (count($pieces) === 1) {
-            return [$subject];
+            return [[$subject], true];
         }
         usort($pieces, fn ($a, $b) => mb_strlen($b) <=> mb_strlen($a));
         // The rest of the subject finds both; where a phrase is all there is, the replies and the e-mails with a phrase.
-        return mb_strlen($pieces[0]) >= 4 ? [$pieces[0]] : [self::REMOVED, ...$phrases];
+        return mb_strlen($pieces[0]) >= 4 ? [[$pieces[0]], true] : [[self::REMOVED, ...$phrases], false];
     }
 
     /** The longest word of a phrase: every e-mail that holds the phrase holds it, so the mail server can find them all. */
@@ -545,14 +549,15 @@ final class Instructions
      * left too, so they are not given where they hold a phrase (see MailService::getAttachment()).
      * Text that is not UTF-8 is read as Mime::toUtf8() reads it, as the patterns fail on it otherwise.
      * @param list<string> $phrases
+     * @param string $with what stands in place of a phrase
      */
-    public static function redact(array $phrases, mixed $value): mixed
+    public static function redact(array $phrases, mixed $value, string $with = self::REMOVED): mixed
     {
         $patterns = array_values(array_filter(array_map(fn ($p) => self::pattern($p, true), $phrases)));
         if ($patterns === []) {
             return $value;
         }
-        $walk = function (mixed $v, int|string|null $key = null) use (&$walk, $patterns): mixed {
+        $walk = function (mixed $v, int|string|null $key = null) use (&$walk, $patterns, $with): mixed {
             if (is_array($v)) {
                 foreach ($v as $k => $x) {
                     $v[$k] = $walk($x, $k);
@@ -562,7 +567,7 @@ final class Instructions
             if (!is_string($v) || $v === '' || in_array($key, ['image_data', 'content_base64'], true)) {
                 return $v;
             }
-            return preg_replace($patterns, self::REMOVED, Mime::toUtf8($v)) ?? self::REMOVED; // never the text as it was
+            return preg_replace($patterns, $with, Mime::toUtf8($v)) ?? $with; // never the text as it was
 
         };
         return $walk($value);
