@@ -3,15 +3,28 @@ declare(strict_types=1);
 
 namespace AnyMailMcp\Tests\Unit;
 
+use AnyMailMcp\Crypto;
+use AnyMailMcp\Tests\Integration\TestEnv;
 use AnyMailMcp\Tools;
 use AnyMailMcp\UserError;
 use PHPUnit\Framework\TestCase;
 
 final class ToolsValidationTest extends TestCase
 {
+    private string $dir;
+
+    protected function tearDown(): void
+    {
+        if (isset($this->dir)) {
+            TestEnv::rmrf($this->dir);
+            putenv('ANY_MAIL_MCP_DATA');
+        }
+    }
+
     public function testLimitValidationAndDescription(): void
     {
-        $tools = (new \ReflectionClass(Tools::class))->newInstanceWithoutConstructor();
+        $this->dir = TestEnv::dataDir();
+        $tools = Tools::create(TestEnv::install($this->dir), new Crypto($this->dir), 'https://mail.example.test');
         $def = array_column($tools->list(), null, 'name')['list_messages'];
         $schema = ((array) $def['inputSchema']['properties'])['limit'];
         $this->assertStringContainsString('1–100, default 20', $def['description']);

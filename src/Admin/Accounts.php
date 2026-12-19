@@ -10,6 +10,7 @@ use AnyMailMcp\MailboxStatus;
 use AnyMailMcp\Crypto;
 use AnyMailMcp\I18n;
 use AnyMailMcp\Mail\Imap;
+use AnyMailMcp\Mail\Instructions;
 use AnyMailMcp\Mail\SenderCheck;
 use AnyMailMcp\Mail\Smtp;
 use AnyMailMcp\Setup\Autodetect;
@@ -29,7 +30,6 @@ final class Accounts
     private const DRAFT = 'account_draft';
 
     private readonly Crypto $crypto;
-
     public function __construct(private readonly Ui $ui)
     {
         $this->crypto = new Crypto($ui->cfg->dataDir);
@@ -110,7 +110,7 @@ final class Accounts
         }
         $acc = $this->fromPost($base);
         $this->refuseIfAddedMeanwhile($stored, $acc['email']);
-        $notice = array_map(fn ($m) => ['err', $m], $this->validate($acc));
+        $notice = array_map(fn ($m) => ['err', $m], array_merge($this->validate($acc), Instructions::settingsProblems($acc, Instructions::typed($this->postedAgent()))));
         if ($notice === []) {
             [$ok, $notice, $inbox, $imapError] = $this->connectionTest($acc);
             if (!$ok && $this->ui->post('save_anyway') === '') {
@@ -222,7 +222,24 @@ final class Accounts
             'max_bulk' => (int) ($safety['max_bulk'] ?? 50),
             'auth_server' => is_string($safety['auth_server'] ?? null) ? $safety['auth_server'] : '',
         ];
+        $agent = $this->postedAgent();
+        $typed = Instructions::typed($agent);
+        $text = fn (string $f) => is_string($agent[$f] ?? null) ? trim($agent[$f]) : '';
+        $acc['agent'] = [
+            // Like passwords: never shown again, an empty field keeps it. So does one that is too short: it would be kept
+            // in the form in progress and saved with the next click, when the field is empty again.
+            'phrase' => Instructions::longEnough($typed['phrase']) ? $this->crypto->encrypt($typed['phrase']) : $base['agent']['phrase'],
+            'smtp_username' => $text('smtp_username'),
+            'smtp_password' => $text('smtp_username') === '' ? ''
+                : ($text('smtp_password') !== '' ? $this->crypto->encrypt((string) $agent['smtp_password']) : $base['agent']['smtp_password']),
+        ] + $typed;
         return Account::normalize($acc);
+    }
+
+    /** The posted fields of "Instructions by e-mail". */
+    private function postedAgent(): array
+    {
+        return is_array($_POST['agent'] ?? null) ? $_POST['agent'] : [];
     }
 
     /** @return list<string> */
@@ -265,6 +282,11 @@ final class Accounts
         unset($im);
         $smtp = Smtp::test($acc['smtp'], $acc['email']);
         $lines[] = $smtp['ok'] ? ['ok', 'SMTP: signed in, sending works.'] : ['err', 'SMTP: ' . $smtp['error']];
+        $address = $acc['agent']['address'];
+        if (Instructions::active($acc) && $acc['agent']['smtp_password'] !== '') {
+            $smtp = Smtp::test(Instructions::smtp($acc, $address), $address);
+            $lines[] = $smtp['ok'] ? ['ok', 'SMTP for ' . $address . ': signed in.'] : ['err', 'SMTP for ' . $address . ': ' . $smtp['error']];
+        }
         return [!in_array('err', array_column($lines, 0), true), $lines, $inbox, $imapError];
     }
 
@@ -272,7 +294,7 @@ final class Accounts
     private function persist(array $acc): void
     {
         $this->ui->cfg->updateAccount($acc['email'], function (array $raw) use ($acc): array {
-            foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'plain_text', 'safety'] as $k) {
+            foreach (['name', 'language', 'imap', 'smtp', 'permissions', 'plain_text', 'safety', 'agent'] as $k) {
                 $raw[$k] = $acc[$k];
             }
             return $raw;

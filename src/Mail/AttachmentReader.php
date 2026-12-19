@@ -24,7 +24,10 @@ final class AttachmentReader
             || in_array($mime, self::IMAGE_MIMES, true);
     }
 
-    /** @param bool $links write link addresses behind the link texts of HTML files and e-mails, see Visible::body() */
+    /**
+     * The text of a file, whole: limit() cuts it to what is given at most.
+     * @param bool $links write link addresses behind the link texts of HTML files and e-mails, see Visible::body()
+     */
     public static function text(string $data, string $name, bool $links = false): array
     {
         $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
@@ -76,7 +79,19 @@ final class AttachmentReader
 
     private static function ok(string $text): array
     {
-        return ['text_status' => 'ok', 'text' => mb_substr($text, 0, self::TEXT_LIMIT), 'truncated' => mb_strlen($text) > self::TEXT_LIMIT];
+        return ['text_status' => 'ok', 'text' => $text];
+    }
+
+    /**
+     * Cuts the text of a result of text() to what is given at most. A step of its own, so that whoever takes something out of
+     * the text does so first: cut in the middle, it would no longer be recognised.
+     */
+    public static function limit(array $r): array
+    {
+        if (!is_string($r['text'] ?? null)) {
+            return $r;
+        }
+        return array_replace($r, ['text' => mb_substr($r['text'], 0, self::TEXT_LIMIT), 'truncated' => mb_strlen($r['text']) > self::TEXT_LIMIT]);
     }
 
     private static function pdf(string $data): array

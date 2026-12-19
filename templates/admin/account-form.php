@@ -99,6 +99,37 @@ IMAP is for reading, SMTP for sending.</p>
       Empty: no attachments are opened.</p>
   </fieldset>
 
+  <?php $ag = $acc['agent']; ?>
+  <fieldset>
+    <legend>Instructions by e-mail (for AI agents)</legend>
+    <p class="muted">For a mailbox an AI agent works with on its own. Its address above stays the general one: what arrives there is information
+      for the agent, from anyone. A second address that only you and the instructors know takes instructions: an e-mail to it counts as an
+      instruction only if it comes from an instructor, your mail server confirmed the sender, and it holds the secret phrase. The agent writes to
+      instructors from the instruction address and to everyone else from the general address, never both in one e-mail. Instructors count as
+      trusted addresses. Needs <b>Extra plain text protection</b> and your mail server's name above. Leave the address empty to switch it off.</p>
+    <label for="ag-address">Instruction address <span class="muted">(delivers into this mailbox, e.g. a forwarder that keeps the To line)</span></label>
+    <input id="ag-address" name="agent[address]" value="<?= $e($ag['address']) ?>" placeholder="e.g. secretagent@example.com">
+    <label for="ag-instructors">Instructors <span class="muted">(full addresses, one per line)</span></label>
+    <textarea id="ag-instructors" name="agent[instructors]" rows="3" style="min-height:70px"><?= $e(implode("\n", $ag['instructors'])) ?></textarea>
+    <label for="ag-phrase">Secret phrase <span class="muted">(<?= $ag['phrase'] !== '' ? 'saved; leave empty to keep it' : 'at least ' . AnyMailMcp\Mail\Instructions::MIN_PHRASE . ' characters' ?>)</span></label>
+    <input id="ag-phrase" type="password" name="agent[phrase]" autocomplete="new-password">
+    <p class="hint">Instructors write it into the subject or text of every instruction, exactly as set here: upper and lower case count, line breaks
+      do not. Avoid quotes and apostrophes, which phones turn into curly ones, and give it a word that is rare in your e-mails, such as a
+      made-up name. The agent never sees it: it is cut from everything it reads, and
+      e-mails holding it or the instruction address do not go to anyone but instructors. Instructions count for <?= AnyMailMcp\Mail\Instructions::MAX_AGE_DAYS ?> days.</p>
+    <label for="ag-copies">Copy of every sent e-mail to <span class="muted">(optional; instructors, one per line)</span></label>
+    <textarea id="ag-copies" name="agent[copies]" rows="2" style="min-height:50px"><?= $e(implode("\n", $ag['copies'])) ?></textarea>
+    <p class="hint">Each copy is a separate e-mail from the instruction address with the sent e-mail attached, so a reply to it reaches nobody else.</p>
+    <details<?= $ag['smtp_username'] !== '' ? ' open' : '' ?>><summary class="muted">Own login for sending as the instruction address (only if needed)</summary>
+      <p class="hint">Leave empty to send with this mailbox's SMTP login. Fill in only if your mail host refuses that, or rewrites the sender.</p>
+      <div class="grid">
+        <div><label for="ag-user">Username</label><input id="ag-user" name="agent[smtp_username]" value="<?= $e($ag['smtp_username']) ?>"></div>
+        <div><label for="ag-pass">Password <span class="muted">(<?= $ag['smtp_password'] !== '' ? 'saved; leave empty to keep it' : 'for this login' ?>)</span></label>
+          <input id="ag-pass" type="password" name="agent[smtp_password]" autocomplete="new-password"></div>
+      </div>
+    </details>
+  </fieldset>
+
   <fieldset>
     <legend>Who can use this mailbox</legend>
     <p class="muted">These people see this mailbox in their Claude or ChatGPT. Add people under <a href="<?= $e($ui->url('/admin/users')) ?>">People</a>.</p>

@@ -20,6 +20,9 @@ $kb = fn (int $b) => $b >= 1048576 ? round($b / 1048576, 1) . ' MB' : max(1, (in
       <?php foreach (['to' => 'To', 'cc' => 'Cc', 'bcc' => 'Bcc'] as $k => $label): if (($s[$k] ?? []) === []) { continue; } ?>
       <tr><th><?= $label ?></th><td><?php foreach ($s[$k] as $addr): ?><span class="addr<?= in_array(strtolower($addr), $new, true) ? ' new' : '' ?>"><?= $e($addr) ?><?= in_array(strtolower($addr), $new, true) ? ' <i>new</i>' : '' ?></span> <?php endforeach ?></td></tr>
       <?php endforeach ?>
+      <?php if ($it['copies'] !== []): ?>
+      <tr><th>Copy</th><td><?= $e(implode(', ', $it['copies'])) ?> <span class="muted">(a separate e-mail from the instruction address)</span></td></tr>
+      <?php endif ?>
       <tr><th>Subject</th><td><?= $e($s['subject']) ?></td></tr>
       <?php if ($s['attachments'] !== []): ?>
       <tr><th>Files</th><td><?= $e(implode(', ', array_map(fn ($a) => $a['name'] . ' (' . $kb((int) $a['size']) . ')', $s['attachments']))) ?></td></tr>

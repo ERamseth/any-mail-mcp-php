@@ -31,6 +31,9 @@ final class Imap
     /** Larger text parts are not read, and not more than this in total per message. */
     private const MAX_TEXT_BYTES = 4_000_000;
 
+    /** The search filters that take words to look for (see search()). */
+    public const TEXT_FILTERS = ['from', 'to', 'cc', 'subject', 'text', 'body'];
+
     private ?Mailbox $mailbox = null;
     private ?array $folderCache = null;
     /** @var array<string, FolderInterface> folders already looked up on the server, by UTF-8 name */
@@ -266,7 +269,7 @@ final class Imap
     public function search(string $folder, array $f): array
     {
         $q = $this->folder($folder)->messages();
-        foreach (['from', 'to', 'cc', 'subject', 'text', 'body'] as $k) {
+        foreach (self::TEXT_FILTERS as $k) {
             if (isset($f[$k]) && $f[$k] !== '') {
                 $q->{$k}((string) $f[$k]);
             }
@@ -480,6 +483,44 @@ final class Imap
     {
         $this->folder($folder)->select(true);
         return $this->query($folder)->withHeaders()->withFlags()->withBody()->byUids([$uid])->first() ?? throw self::notFound($folder, $uid);
+    }
+
+    /** The size of each message in bytes; UIDs that no longer exist are left out. @return array<int, int> by UID */
+    public function sizes(string $folder, array $uids): array
+    {
+        if ($uids === []) {
+            return [];
+        }
+        $this->folder($folder)->select();
+        $by = [];
+        foreach ($this->query($folder)->withSize()->byUids($uids) as $m) {
+            $by[$m->uid()] = (int) $m->size();
+        }
+        return $by;
+    }
+
+    /**
+     * Complete messages as text, one after the other; UIDs that no longer exist are left out. They are fetched a few megabytes
+     * at a time, so that many large messages never sit in memory together.
+     * @param array<int, int> $sizes the messages: their sizes by UID, see sizes()
+     * @return \Generator<int, string> by UID
+     */
+    public function raws(string $folder, array $sizes, int $bytesAtOnce = 4_000_000): \Generator
+    {
+        $batch = [];
+        $bytes = 0;
+        foreach (array_keys($sizes) as $i => $uid) {
+            $batch[] = $uid;
+            $bytes += $sizes[$uid];
+            if ($bytes < $bytesAtOnce && $i < count($sizes) - 1) {
+                continue;
+            }
+            foreach ($this->query($folder)->withHeaders()->withBody()->byUids($batch) as $m) {
+                yield $m->uid() => (string) $m;
+            }
+            $batch = [];
+            $bytes = 0;
+        }
     }
 
     /** @param array<string, bool> $flags seen/flagged/answered => set or clear */

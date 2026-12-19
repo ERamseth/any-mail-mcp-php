@@ -90,6 +90,7 @@ final class ActivityLog
                 ($a['send'] ?? false) === true ? 'sent' : 'as draft'],
             'create_folder', 'delete_folder' => [(string) ($a['folder'] ?? '')],
             'rename_folder' => [($a['folder'] ?? '') . ' → ' . ($a['new_name'] ?? '')],
+            'mark_instruction_done' => [$folder, $uids],
             default => [],
         };
         if (($result['pending_approval'] ?? false) === true) {

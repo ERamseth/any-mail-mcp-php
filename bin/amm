@@ -9,12 +9,14 @@ declare(strict_types=1);
 //   php bin/amm test <email>            IMAP + SMTP connection test
 //   php bin/amm remove-account <email>
 //   php bin/amm create-token <name> [login]   static bearer token for clients without OAuth, acting as that person
+//   php bin/amm instruction-channel <email>   instructions by e-mail for an AI agent: address, instructors, phrase, copies
 //   php bin/amm set <key> <json>        e.g. set public_url '"https://mail.example.com"'
 
 use AnyMailMcp\Account;
 use AnyMailMcp\Config;
 use AnyMailMcp\Crypto;
 use AnyMailMcp\Mail\Imap;
+use AnyMailMcp\Mail\Instructions;
 use AnyMailMcp\Mail\Mime;
 use AnyMailMcp\Mail\Smtp;
 use AnyMailMcp\OAuth;
@@ -153,6 +155,38 @@ switch ($cmd) {
         echo "Token (shown once): $token\nUse it as header  Authorization: Bearer <token>\n";
         break;
 
+    case 'instruction-channel':
+        $a = $cfg->account($argv[2] ?? '');
+        $ag = $a['agent'];
+        echo "Instructions by e-mail for {$a['email']}.\n";
+        $address = $ask('Instruction address ("-" switches it off)', $ag['address']);
+        $input = ['address' => $address === '-' ? '' : $address];
+        if ($input['address'] !== '') {
+            $input['instructors'] = $ask('Instructors (full addresses, comma-separated)', implode(',', $ag['instructors']));
+            $copies = $ask('Copy of every sent e-mail to (instructors, comma-separated; "-" for none)', implode(',', $ag['copies']) ?: '-');
+            $input['copies'] = $copies === '-' ? '' : $copies;
+            // Both are needed; the web form has them under "Safety rules".
+            if (!$a['plain_text'] && $yes('It needs "Extra plain text protection", which is off for this mailbox. Turn it on?')) {
+                $a['plain_text'] = true;
+            }
+            if ($a['safety']['auth_server'] === '') {
+                $a['safety']['auth_server'] = $ask('Your mail server\'s name in its sender check (Authentication-Results header, e.g. mx.example.com)');
+            }
+            $input['phrase'] = $secret('Secret phrase (upper and lower case count' . ($ag['phrase'] !== '' ? '; empty keeps the saved one' : '') . ')');
+        }
+        $typed = Instructions::typed($input);
+        $address = $typed['address'];
+        $new = ['phrase' => Instructions::longEnough($typed['phrase']) ? $crypto->encrypt($typed['phrase']) : $ag['phrase']] + ($address !== '' ? $typed : ['address' => '']) + $ag;
+        $check = Account::normalize(['agent' => $new] + $a);
+        if (($problems = Instructions::settingsProblems($check, $typed)) !== []) {
+            fwrite(STDERR, "Not saved:\n- " . implode("\n- ", $problems) . "\n");
+            exit(1);
+        }
+        $cfg->updateAccount($a['email'], fn (array $raw) => array_replace($raw, ['agent' => $check['agent'], 'plain_text' => $check['plain_text'],
+            'safety' => ['auth_server' => $check['safety']['auth_server']] + (array) ($raw['safety'] ?? [])]));
+        echo $address === '' ? "Switched off.\n" : "Saved. Instructions to $address from " . implode(', ', $check['agent']['instructors']) . " now reach the agent.\n";
+        break;
+
     case 'set':
         if (!isset($argv[2], $argv[3]) || $argv[2] === '') {
             fwrite(STDERR, "Usage: php bin/amm set <key> <json>\n");
@@ -170,5 +204,5 @@ switch ($cmd) {
         break;
 
     default:
-        echo "Commands: set-password [login], add-account, accounts, test <email>, remove-account <email>, create-token <name> [login], set <key> <json>\n";
+        echo "Commands: set-password [login], add-account, accounts, test <email>, remove-account <email>, create-token <name> [login], instruction-channel <email>, set <key> <json>\n";
 }

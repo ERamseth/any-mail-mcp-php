@@ -6,6 +6,7 @@ namespace AnyMailMcp\Admin;
 use AnyMailMcp\ActivityLog;
 use AnyMailMcp\Approvals;
 use AnyMailMcp\Crypto;
+use AnyMailMcp\Mail\Instructions;
 use AnyMailMcp\Mail\Outbox;
 use AnyMailMcp\Mail\SendGuard;
 use AnyMailMcp\Tools;
@@ -43,6 +44,13 @@ final class ApprovalsPage
             $ui->redirect('/admin/approvals');
         }
         $items = $queue->list($ui->isAdmin() ? null : $ui->userId());
+        // The instructors who get a copy of each e-mail once it is sent (see Mail\Instructions::copiesFor()).
+        $accounts = $ui->cfg->accounts();
+        foreach ($items as &$it) {
+            $acc = $accounts[$it['account']] ?? null;
+            $it['copies'] = $acc !== null && $it['kind'] === 'send' ? Instructions::copiesFor($acc, $it['recipients'] ?? []) : [];
+        }
+        unset($it);
         $ui->page('Approvals', 'approvals', ['items' => $items, 'names' => $ui->userNames()]);
     }
 
